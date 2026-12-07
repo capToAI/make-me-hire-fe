@@ -13,6 +13,7 @@ import {
   FolderPlus,
   Globe,
   GraduationCap,
+  Lightbulb,
   Trash2,
   User,
   Wrench,
@@ -38,6 +39,7 @@ import type {
   ProjectsData,
   LanguagesData,
   Section,
+  SectionType,
   SkillsData,
   SummaryData,
 } from "@/lib/types";
@@ -49,7 +51,41 @@ interface SectionCardProps {
   isLast: boolean;
   onMoveUp: () => void;
   onMoveDown: () => void;
+  stepNumber?: number;
+  totalSteps?: number;
 }
+
+const SECTION_HINTS: Record<SectionType, string> = {
+  basic: "How recruiters reach you. Keep it short and current.",
+  summary: "Two to four lines on who you are and what you do best.",
+  experience:
+    "List roles from newest to oldest. Start bullets with a strong verb.",
+  education: "Degrees and schools. Add dates if they help.",
+  skills: "Add skills that match the jobs you apply for.",
+  languages: "Languages you can work in.",
+  projects: "Pick projects that show the skills the job asks for.",
+  certifications: "Courses and certificates you have earned.",
+  custom: "Add anything else, like awards or volunteering.",
+};
+
+const SECTION_TIPS: Record<SectionType, string> = {
+  basic:
+    "Use a professional email and only your city. Skip your full home address.",
+  summary:
+    "Mention your years of experience and 2 or 3 key skills from the job post.",
+  experience:
+    'Start each bullet with a verb and add a number when you can, like "cut load time by 40%".',
+  education: "Put the degree name first. Many ATS tools look for it.",
+  skills:
+    "Use the same skill names as the job post so ATS tools can match them.",
+  languages: "List only languages you can use at work.",
+  projects: "Keep 3 to 5 projects. Show the tech stack and what you built.",
+  certifications: "Add the issuer and year so the line is easy to check.",
+  custom: "Keep it short. Awards and volunteering work best.",
+};
+
+const iconButtonBase =
+  "inline-flex size-11 items-center justify-center rounded-full border border-mh-line bg-white text-mh-muted transition-colors duration-200 hover:bg-mh-soft hover:text-mh-ink disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-white cursor-pointer";
 
 export function SectionCard({
   section,
@@ -58,28 +94,31 @@ export function SectionCard({
   isLast,
   onMoveUp,
   onMoveDown,
+  stepNumber,
+  totalSteps,
 }: SectionCardProps) {
   // Helpers
   const getSectionIcon = (type: string) => {
+    const cls = "h-5 w-5 shrink-0";
     switch (type) {
       case "basic":
-        return <User className="h-4 w-4 text-indigo-600 shrink-0" />;
+        return <User className={cls} aria-hidden="true" />;
       case "summary":
-        return <FileText className="h-4 w-4 text-emerald-600 shrink-0" />;
+        return <FileText className={cls} aria-hidden="true" />;
       case "experience":
-        return <Briefcase className="h-4 w-4 text-blue-600 shrink-0" />;
+        return <Briefcase className={cls} aria-hidden="true" />;
       case "projects":
-        return <FolderGit2 className="h-4 w-4 text-purple-600 shrink-0" />;
+        return <FolderGit2 className={cls} aria-hidden="true" />;
       case "education":
-        return <GraduationCap className="h-4 w-4 text-amber-600 shrink-0" />;
+        return <GraduationCap className={cls} aria-hidden="true" />;
       case "skills":
-        return <Wrench className="h-4 w-4 text-violet-600 shrink-0" />;
+        return <Wrench className={cls} aria-hidden="true" />;
       case "certifications":
-        return <Award className="h-4 w-4 text-teal-600 shrink-0" />;
+        return <Award className={cls} aria-hidden="true" />;
       case "languages":
-        return <Globe className="h-4 w-4 text-cyan-600 shrink-0" />;
+        return <Globe className={cls} aria-hidden="true" />;
       default:
-        return <FolderPlus className="h-4 w-4 text-rose-600 shrink-0" />;
+        return <FolderPlus className={cls} aria-hidden="true" />;
     }
   };
 
@@ -104,92 +143,112 @@ export function SectionCard({
   };
 
   return (
-    <div className="rounded-2xl border border-slate-200 bg-white shadow-xs transition-all duration-200">
-      {/* Section Sub-Header */}
-      <div className="flex items-center justify-between gap-3 border-b border-slate-100 p-4">
-        <div className="flex min-w-0 flex-1 items-center gap-3">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-slate-100/80">
-            {getSectionIcon(section.type)}
+    <div className="space-y-5">
+      {/* Section Header */}
+      <div>
+        {stepNumber !== undefined && totalSteps !== undefined && (
+          <p className="mb-2 inline-flex items-center gap-2 text-sm font-bold text-mh-accent">
+            <span
+              className="h-2 w-2 rounded-full bg-mh-accent"
+              aria-hidden="true"
+            />
+            Step {stepNumber} of {totalSteps}
+          </p>
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex min-w-0 flex-1 basis-40 items-center gap-3">
+            <div className="flex size-11 shrink-0 items-center justify-center rounded-full bg-mh-accent-tint text-mh-accent">
+              {getSectionIcon(section.type)}
+            </div>
+
+            {section.type === "custom" ? (
+              <input
+                className="min-h-11 min-w-0 flex-1 truncate rounded-full border border-mh-field bg-white px-4 font-display text-xl font-semibold text-mh-ink placeholder:text-mh-muted transition-[border-color,box-shadow] duration-200 focus:border-mh-accent focus:outline-none focus:ring-3 focus:ring-mh-accent-tint"
+                value={section.title}
+                onChange={onChangeTitle}
+                placeholder="Custom Section Title"
+                aria-label="Custom section title"
+              />
+            ) : (
+              <h2 className="truncate font-display text-[26px] font-semibold leading-tight tracking-[-0.02em] text-mh-ink">
+                {section.title}
+              </h2>
+            )}
           </div>
 
-          {section.type === "custom" ? (
-            <input
-              className="min-w-0 flex-1 truncate rounded-lg border border-slate-200 bg-slate-50/50 px-2.5 py-1 text-base font-bold text-slate-900 transition-colors hover:border-slate-300 focus:border-indigo-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
-              value={section.title}
-              onChange={onChangeTitle}
-              placeholder="Custom Section Title"
-            />
-          ) : (
-            <h2 className="truncate text-base font-bold text-slate-900">
-              {section.title}
-            </h2>
-          )}
-        </div>
-
-        {/* Header Action Controls */}
-        <div className="flex items-center gap-1.5 shrink-0">
-          {/* Quick Reorder Up/Down */}
-          <div className="flex items-center rounded-lg border border-slate-200 bg-slate-50/50 p-0.5">
+          {/* Header Action Controls */}
+          <div className="flex shrink-0 items-center gap-2">
             <button
               type="button"
               onClick={onMoveUp}
               disabled={isFirst}
-              className="rounded p-1 text-slate-400 hover:bg-white hover:text-slate-700 hover:shadow-2xs disabled:opacity-25 disabled:hover:bg-transparent disabled:hover:shadow-none transition-all cursor-pointer"
-              title="Move tab position left/up"
+              className={iconButtonBase}
+              aria-label="Move section up"
+              title="Move section earlier"
             >
-              <ChevronUp className="h-3.5 w-3.5" />
+              <ChevronUp className="h-4 w-4" aria-hidden="true" />
             </button>
             <button
               type="button"
               onClick={onMoveDown}
               disabled={isLast}
-              className="rounded p-1 text-slate-400 hover:bg-white hover:text-slate-700 hover:shadow-2xs disabled:opacity-25 disabled:hover:bg-transparent disabled:hover:shadow-none transition-all cursor-pointer"
-              title="Move tab position right/down"
+              className={iconButtonBase}
+              aria-label="Move section down"
+              title="Move section later"
             >
-              <ChevronDown className="h-3.5 w-3.5" />
+              <ChevronDown className="h-4 w-4" aria-hidden="true" />
             </button>
-          </div>
 
-          {/* Visibility Toggle */}
-          <button
-            type="button"
-            onClick={onClickToggleVisibility}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-bold transition-all cursor-pointer ${
-              section.visible
-                ? "bg-slate-100 text-slate-700 hover:bg-slate-200"
-                : "bg-amber-100/70 text-amber-800 hover:bg-amber-200/70"
-            }`}
-            title={section.visible ? "Hide section in preview" : "Show section in preview"}
-          >
-            {section.visible ? (
-              <>
-                <Eye className="h-3.5 w-3.5 text-slate-500" />
-                <span className="hidden sm:inline">Visible</span>
-              </>
-            ) : (
-              <>
-                <EyeOff className="h-3.5 w-3.5 text-amber-700" />
-                <span>Hidden</span>
-              </>
-            )}
-          </button>
-
-          {/* Delete custom section button */}
-          {section.type === "custom" && (
             <button
               type="button"
-              onClick={onClickRemoveSection}
-              className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 transition-colors cursor-pointer"
-              title="Delete custom section"
+              onClick={onClickToggleVisibility}
+              aria-pressed={!section.visible}
+              className={`inline-flex min-h-11 items-center gap-1.5 rounded-full border px-4 text-sm font-bold transition-colors duration-200 cursor-pointer ${
+                section.visible
+                  ? "border-mh-line bg-white text-mh-ink hover:bg-mh-soft"
+                  : "border-mh-warn-line bg-mh-warn-tint text-mh-warn-ink hover:brightness-95"
+              }`}
+              title={
+                section.visible
+                  ? "Hide section in preview"
+                  : "Show section in preview"
+              }
             >
-              <Trash2 className="h-4 w-4" />
+              {section.visible ? (
+                <>
+                  <Eye className="h-4 w-4" aria-hidden="true" />
+                  <span className="hidden sm:inline">Visible</span>
+                </>
+              ) : (
+                <>
+                  <EyeOff className="h-4 w-4" aria-hidden="true" />
+                  <span>Hidden</span>
+                </>
+              )}
             </button>
-          )}
+
+            {section.type === "custom" && (
+              <button
+                type="button"
+                onClick={onClickRemoveSection}
+                className="inline-flex size-11 items-center justify-center rounded-full text-mh-muted transition-colors duration-200 hover:bg-mh-danger-tint hover:text-mh-danger cursor-pointer"
+                aria-label="Delete custom section"
+                title="Delete custom section"
+              >
+                <Trash2 className="h-[18px] w-[18px]" aria-hidden="true" />
+              </button>
+            )}
+          </div>
         </div>
+
+        <p className="mt-3 text-[15px] leading-relaxed text-mh-muted">
+          {SECTION_HINTS[section.type]}
+        </p>
       </div>
 
       {/* Card Content Body */}
-      <div className="p-4 sm:p-5">
+      <div>
         {section.type === "basic" && (
           <BasicFields
             sectionId={section.id}
@@ -254,9 +313,20 @@ export function SectionCard({
           />
         )}
       </div>
+
+      {/* Tip */}
+      <div className="flex items-start gap-3 rounded-[18px] border border-mh-line-soft bg-mh-accent-tint/40 px-4 py-3.5">
+        <span
+          className="flex size-8 shrink-0 items-center justify-center rounded-full bg-mh-accent-tint text-mh-accent"
+          aria-hidden="true"
+        >
+          <Lightbulb className="h-4 w-4" />
+        </span>
+        <p className="text-sm leading-relaxed text-mh-ink">
+          <b className="font-display font-semibold">Tip.</b>{" "}
+          {SECTION_TIPS[section.type]}
+        </p>
+      </div>
     </div>
   );
 }
-
-
-

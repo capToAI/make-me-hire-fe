@@ -13,6 +13,8 @@ interface UserMenuProps {
   };
 }
 
+// This menu is also used in the builder, ATS and tailor headers,
+// so it uses a neutral look that fits on every page.
 export function UserMenu({ user }: UserMenuProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [isSigningOut, setIsSigningOut] = useState(false);
@@ -72,31 +74,36 @@ export function UserMenu({ user }: UserMenuProps) {
         onClick={() => setIsOpen((prev) => !prev)}
         aria-expanded={isOpen}
         aria-haspopup="true"
-        className="flex items-center gap-2.5 rounded-full border border-slate-200 bg-white py-1.5 pl-2 pr-3.5 shadow-2xs transition-all hover:border-slate-300 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 active:bg-slate-100 cursor-pointer"
+        aria-label={`${displayName}, account menu`}
+        className="flex min-h-11 cursor-pointer items-center gap-2 rounded-full border border-mh-field bg-white py-1 pl-1.5 pr-3 transition-colors hover:bg-mh-soft focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-mh-ink"
       >
         {/* Avatar image or initial badge */}
         {user.image ? (
           <Image
             src={user.image}
-            alt={displayName}
-            width={28}
-            height={28}
-            className="h-7 w-7 rounded-full object-cover ring-1 ring-slate-200"
+            alt=""
+            width={32}
+            height={32}
+            className="h-8 w-8 rounded-full object-cover"
             unoptimized
           />
         ) : (
-          <div className="flex h-7 w-7 items-center justify-center rounded-full bg-gradient-to-tr from-indigo-600 to-purple-600 text-xs font-bold text-white shadow-xs">
+          <div
+            aria-hidden="true"
+            className="flex h-8 w-8 items-center justify-center rounded-full bg-mh-ink text-sm font-bold text-white"
+          >
             {initials}
           </div>
         )}
 
-        <span className="max-w-[130px] sm:max-w-[180px] truncate text-xs sm:text-sm font-semibold text-slate-800">
+        <span className="hidden max-w-[150px] truncate text-sm font-semibold text-mh-ink sm:block">
           {displayName}
         </span>
 
         <ChevronDown
-          className={`h-3.5 w-3.5 text-slate-400 transition-transform duration-200 ${
-            isOpen ? "rotate-180 text-slate-600" : ""
+          aria-hidden="true"
+          className={`h-4 w-4 text-mh-muted transition-transform duration-200 ${
+            isOpen ? "rotate-180" : ""
           }`}
         />
       </button>
@@ -106,46 +113,52 @@ export function UserMenu({ user }: UserMenuProps) {
         <div
           id="user-dropdown-menu"
           onMouseDown={(e) => e.stopPropagation()}
-          className="absolute right-0 mt-2 w-64 origin-top-right rounded-2xl border border-slate-200 bg-white p-2 shadow-xl ring-1 ring-black/5 animate-in fade-in zoom-in-95 duration-150 z-50"
+          className="absolute right-0 z-50 mt-2 w-64 max-w-[calc(100vw-2rem)] origin-top-right rounded-[18px] border border-mh-line-soft bg-white p-2 shadow-mh-lift"
         >
           {/* User profile summary */}
-          <div className="px-3 py-2.5 border-b border-slate-100 mb-1">
+          <div className="mb-1 border-b border-mh-line-soft px-3 py-2.5">
             <div className="flex items-center gap-2.5">
               {user.image ? (
                 <Image
                   src={user.image}
-                  alt={displayName}
-                  width={36}
-                  height={36}
-                  className="h-9 w-9 rounded-full object-cover ring-1 ring-slate-200"
+                  alt=""
+                  width={40}
+                  height={40}
+                  className="h-10 w-10 rounded-full object-cover"
                   unoptimized
                 />
               ) : (
-                <div className="flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-tr from-indigo-600 to-purple-600 text-sm font-bold text-white shadow-xs">
+                <div
+                  aria-hidden="true"
+                  className="flex h-10 w-10 items-center justify-center rounded-full bg-mh-ink text-sm font-bold text-white"
+                >
                   {initials}
                 </div>
               )}
               <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-bold text-slate-900 leading-tight">
+                <p className="truncate text-sm font-bold leading-tight text-mh-ink">
                   {displayName}
                 </p>
                 {user.email && (
-                  <p className="truncate text-xs text-slate-500 font-normal mt-0.5">
+                  <p className="mt-0.5 truncate text-xs text-mh-muted">
                     {user.email}
                   </p>
                 )}
               </div>
             </div>
 
-            <div className="mt-2.5 flex items-center gap-1.5 text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-100 w-fit">
-              <ShieldCheck className="h-3 w-3 text-emerald-600" />
-              <span>Google Account Connected</span>
+            <div className="mt-2.5 flex w-fit items-center gap-1.5 rounded-full bg-mh-soft px-2.5 py-1 text-xs font-semibold text-mh-ink">
+              <ShieldCheck
+                className="h-3.5 w-3.5 text-mh-accent"
+                aria-hidden="true"
+              />
+              <span>Google account connected</span>
             </div>
           </div>
 
           {/* Menu items */}
           <div className="space-y-0.5">
-            <div className="px-3 py-1.5 text-[11px] font-medium text-slate-400 uppercase tracking-wider">
+            <div className="px-3 py-1.5 text-xs font-semibold uppercase tracking-wider text-mh-muted">
               Account
             </div>
 
@@ -154,9 +167,9 @@ export function UserMenu({ user }: UserMenuProps) {
               id="sign-out-button"
               disabled={isSigningOut}
               onClick={handleSignOut}
-              className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs sm:text-sm font-semibold text-rose-600 hover:bg-rose-50 hover:text-rose-700 transition-colors cursor-pointer disabled:opacity-50"
+              className="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-xl px-3 text-sm font-semibold text-mh-danger transition-colors hover:bg-mh-danger-tint disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-mh-ink"
             >
-              <LogOut className="h-4 w-4 shrink-0" />
+              <LogOut className="h-4 w-4 shrink-0" aria-hidden="true" />
               <span>{isSigningOut ? "Signing out…" : "Sign out"}</span>
             </button>
           </div>

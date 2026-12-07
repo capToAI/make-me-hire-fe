@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { FilePlus2, FileText } from "lucide-react";
+import { FilePlus2 } from "lucide-react";
 import type { ResumeListItem } from "@/lib/types";
+import { ResumeDropdown } from "./ResumeDropdown";
 
 interface ResumeSelectorProps {
   resumes: ResumeListItem[];
@@ -19,28 +20,27 @@ export function ResumeSelector({
 }: ResumeSelectorProps) {
   if (isLoading) {
     return (
-      <div className="flex items-center gap-2">
-        {[1, 2, 3].map((i) => (
-          <div
-            key={i}
-            className="h-9 w-28 animate-pulse rounded-xl border border-slate-200 bg-slate-100/80"
-          />
-        ))}
+      <div
+        className="flex flex-wrap items-center gap-2"
+        role="status"
+        aria-label="Loading resumes"
+      >
+        <div className="h-14 w-full animate-pulse rounded-[18px] bg-mh-soft" />
       </div>
     );
   }
 
   if (resumes.length === 0) {
     return (
-      <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/50 p-4 text-center">
-        <p className="text-xs text-slate-500">
+      <div className="rounded-[18px] border-2 border-dashed border-mh-field bg-mh-soft p-5 text-center">
+        <p className="text-[15px] text-mh-muted">
           No saved resumes found. Create or import your resume first.
         </p>
         <Link
           href="/"
-          className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-700 transition-colors"
+          className="mt-3 inline-flex min-h-11 items-center justify-center gap-2 rounded-full bg-mh-accent px-5 text-[15px] font-bold text-white shadow-[0_2px_6px_rgba(191,55,24,0.25)] transition-colors hover:bg-mh-accent-hover focus:outline-none focus-visible:ring-3 focus-visible:ring-mh-accent-tint"
         >
-          <FilePlus2 className="h-3.5 w-3.5" />
+          <FilePlus2 className="h-4 w-4" aria-hidden="true" />
           <span>Create Resume</span>
         </Link>
       </div>
@@ -48,32 +48,10 @@ export function ResumeSelector({
   }
 
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      {resumes.map((resume) => {
-        const isSelected = selectedResumeId === resume.id;
-        return (
-          <button
-            key={resume.id}
-            type="button"
-            onClick={() => onSelectResume(resume)}
-            className={`inline-flex items-center gap-2 rounded-xl border px-3.5 py-1.5 text-xs sm:text-sm font-medium transition-all duration-150 cursor-pointer ${
-              isSelected
-                ? "border-indigo-300 bg-indigo-50/80 text-indigo-700 shadow-2xs font-semibold ring-1 ring-indigo-400/30"
-                : "border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50"
-            }`}
-          >
-            <FileText
-              className={`h-4 w-4 shrink-0 ${
-                isSelected ? "text-indigo-600" : "text-slate-400"
-              }`}
-            />
-            <span className="truncate max-w-[200px]">
-              {resume.name || "Untitled Resume"}
-            </span>
-          </button>
-        );
-      })}
-    </div>
+    <ResumeDropdown
+      resumeList={resumes}
+      selectedResumeId={selectedResumeId}
+      onSelectResume={onSelectResume}
+    />
   );
 }
-

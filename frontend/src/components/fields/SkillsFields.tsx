@@ -39,7 +39,7 @@ export function SkillsFields({
     <div className="space-y-3">
       <div>
         <label className={labelClass}>
-          <Tag className="h-3.5 w-3.5 text-slate-400" />
+          <Tag className="h-3.5 w-3.5 text-mh-muted" />
           Category label (optional)
         </label>
         <input
@@ -52,25 +52,25 @@ export function SkillsFields({
 
       <div>
         <label className={labelClass}>
-          <Sparkles className="h-3.5 w-3.5 text-indigo-500" />
+          <Sparkles className="h-3.5 w-3.5 text-mh-accent" />
           Skills list
         </label>
 
-        <div className="mb-2.5 flex flex-wrap gap-1.5 min-h-[32px] rounded-lg border border-slate-200 bg-slate-50/50 p-2">
+        <div className="mb-2.5 flex flex-wrap gap-1.5 min-h-[32px] rounded-lg border border-mh-line bg-mh-soft/50 p-2">
           {data.items.length === 0 ? (
-            <span className="text-xs text-slate-400 italic">No skills added yet</span>
+            <span className="text-xs text-mh-muted italic">No skills added yet</span>
           ) : (
             data.items.map((item, i) => (
               <span
                 key={`${item}-${i}`}
-                className="inline-flex items-center gap-1 rounded-full border border-indigo-100 bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-700 shadow-2xs transition-all hover:bg-indigo-100"
+                className="inline-flex items-center gap-1 rounded-full border border-mh-accent/25 bg-mh-accent-tint px-2.5 py-1 text-xs font-semibold text-mh-accent-ink shadow-2xs transition-all hover:bg-mh-accent-tint"
               >
                 <span>{item}</span>
                 <button
                   type="button"
                   onClick={() => removeSkill(i)}
                   aria-label={`Remove ${item}`}
-                  className="rounded-full p-0.5 text-indigo-400 hover:bg-indigo-200 hover:text-indigo-800 transition-colors"
+                  className="rounded-full p-0.5 text-mh-accent hover:bg-mh-accent-tint hover:text-mh-accent-ink transition-colors"
                 >
                   <X className="h-3 w-3" />
                 </button>
@@ -95,7 +95,7 @@ export function SkillsFields({
           <button
             type="button"
             onClick={addSkill}
-            className="inline-flex items-center gap-1 shrink-0 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white transition-all hover:bg-indigo-700 active:bg-indigo-800 focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+            className="inline-flex items-center gap-1 shrink-0 rounded-lg bg-mh-accent px-3.5 py-2 text-xs font-semibold text-white transition-all hover:bg-mh-accent-hover active:bg-mh-accent-hover focus:outline-none focus:ring-2 focus:ring-mh-accent/30"
           >
             <Plus className="h-4 w-4" />
             Add

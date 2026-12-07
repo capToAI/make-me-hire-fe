@@ -3,15 +3,18 @@
 import { useEffect, useRef, useState } from "react";
 
 import {
+  Check,
   ChevronLeft,
   ChevronRight,
+  Eye,
   EyeOff,
   GripVertical,
-  PlusCircle,
+  Plus,
 } from "lucide-react";
 
 import { SectionCard } from "@/components/SectionCard";
 import { useDragReorder } from "@/hooks/useDragReorder";
+import { sectionHasContent } from "@/lib/emptyChecks";
 import type { ResumeAction } from "@/lib/resumeReducer";
 import type { ResumeState } from "@/lib/types";
 
@@ -39,12 +42,17 @@ export function FormPanel({
   );
 
   // 4. Derived Values
+  const totalSections = state.sectionOrder.length;
   const activeIndex = activeSectionId
-    ? state.sectionOrder.indexOf(activeSectionId)
+    ? Math.max(0, state.sectionOrder.indexOf(activeSectionId))
     : 0;
   const activeSection = activeSectionId
     ? state.sections[activeSectionId]
     : null;
+  const nextSection =
+    activeIndex < totalSections - 1
+      ? state.sections[state.sectionOrder[activeIndex + 1]]
+      : null;
 
   // 5. Effects
   useEffect(() => {
@@ -106,76 +114,128 @@ export function FormPanel({
 
   // 7. Render
   return (
-    <div className="no-print flex w-full flex-col bg-slate-50 lg:h-full lg:w-[480px] xl:w-[520px] lg:flex-shrink-0 lg:border-r lg:border-slate-200">
-
-      {/* Section Tabs Header Grid */}
-      <div className="border-b border-slate-200 bg-white p-3 sm:p-4 shadow-2xs">
-        <div className="mb-2 flex items-center justify-between">
-          <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
-            Resume Sections (Drag tabs to reorder)
+    <section
+      aria-label="Resume editor"
+      className="mh-builder no-print flex min-w-0 w-full flex-col max-lg:shrink-0 overflow-hidden rounded-[20px] border border-mh-line-soft bg-mh-surface shadow-mh-card lg:h-full lg:w-[520px] lg:flex-shrink-0 xl:w-[580px]"
+    >
+      {/* Section Tabs Grid */}
+      <nav
+        aria-label="Resume sections"
+        className="shrink-0 border-b border-mh-line-soft bg-mh-soft/60 px-4 pb-4 pt-3.5"
+      >
+        <div className="mb-2.5 flex items-baseline justify-between gap-3">
+          <span className="text-xs font-bold uppercase tracking-wider text-mh-muted">
+            Resume sections{" "}
+            <span className="font-medium normal-case tracking-normal">
+              · drag tabs to reorder
+            </span>
           </span>
-          <span className="text-xs font-semibold text-slate-500">
-            {activeIndex + 1} of {state.sectionOrder.length}
+          <span className="whitespace-nowrap text-[13px] font-bold text-mh-ink">
+            {activeIndex + 1} of {totalSections}
           </span>
         </div>
 
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+        <div className="grid grid-cols-2 gap-2 min-[480px]:grid-cols-3">
           {state.sectionOrder.map((sectionId, index) => {
             const section = state.sections[sectionId];
             if (!section) return null;
 
             const isActive = sectionId === activeSectionId;
             const isDragOver = overIndex === index;
+            const isDone =
+              !isActive && section.visible && sectionHasContent(section);
 
             return (
               <div
                 key={section.id}
                 {...getCardProps(index)}
                 onClick={() => setActiveSectionId(section.id)}
-                className={`group relative flex items-center gap-2 rounded-xl border p-2 text-left transition-all cursor-pointer select-none ${
+                className={`group relative flex min-h-[46px] min-w-0 items-center gap-1 rounded-full border pl-2.5 pr-0.5 text-left transition-[background-color,border-color,box-shadow] duration-200 cursor-pointer select-none ${
                   isDragOver
-                    ? "border-indigo-500 bg-indigo-100/60 ring-2 ring-indigo-500/40 scale-[1.02] z-10"
+                    ? "z-10 border-mh-accent bg-mh-accent-tint ring-2 ring-mh-accent/40"
                     : isActive
-                      ? "border-purple-300 bg-purple-50/60 text-purple-950 shadow-xs ring-2 ring-purple-500/20 font-bold"
-                      : "border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50 font-semibold"
-                }`}
+                      ? "border-mh-accent/40 bg-mh-accent-tint text-mh-ink shadow-[0_1px_3px_rgba(191,55,24,0.18)]"
+                      : "border-mh-line bg-white text-mh-ink hover:bg-mh-soft"
+                } ${section.visible ? "" : "text-mh-muted"}`}
               >
-                {/* Drag handle inside tab header */}
+                {/* Drag handle inside tab */}
                 <button
                   type="button"
                   {...getHandleProps(index)}
                   onClick={(e) => e.stopPropagation()}
-                  className="cursor-grab text-slate-300 hover:text-slate-600 active:cursor-grabbing p-0.5 transition-colors shrink-0"
+                  className="shrink-0 cursor-grab rounded p-0.5 text-mh-field transition-colors hover:text-mh-ink active:cursor-grabbing"
                   title="Drag tab to reorder section"
+                  aria-label={`Drag ${section.title} to reorder`}
                 >
-                  <GripVertical className="h-3.5 w-3.5" />
+                  <GripVertical className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
 
-                {/* Number Badge */}
-                <span
-                  className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-extrabold transition-colors ${
-                    isActive
-                      ? "bg-purple-600 text-white"
-                      : "bg-slate-100 text-slate-600 group-hover:bg-slate-200"
-                  }`}
+                {/* Select section */}
+                <button
+                  type="button"
+                  aria-current={isActive ? "step" : undefined}
+                  className="flex min-h-11 min-w-0 flex-1 items-center gap-2 px-0.5 text-left text-sm font-semibold cursor-pointer"
                 >
-                  {index + 1}
-                </span>
-
-                {/* Section Title */}
-                <span className="min-w-0 flex-1 truncate text-xs">
-                  {section.title}
-                </span>
-
-                {/* Visibility Badge if Hidden */}
-                {!section.visible && (
                   <span
-                    className="shrink-0 text-amber-600"
-                    title="Section is hidden in preview"
+                    className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold transition-colors ${
+                      isActive
+                        ? "bg-mh-accent text-white"
+                        : isDone
+                          ? "bg-mh-ink text-white"
+                          : "bg-mh-line-soft text-mh-ink"
+                    }`}
                   >
-                    <EyeOff className="h-3 w-3" />
+                    {isDone ? (
+                      <>
+                        <Check
+                          className="h-3.5 w-3.5"
+                          strokeWidth={3}
+                          aria-hidden="true"
+                        />
+                        <span className="sr-only">
+                          {index + 1}, completed
+                        </span>
+                      </>
+                    ) : (
+                      index + 1
+                    )}
                   </span>
-                )}
+                  <span
+                    className={`min-w-0 flex-1 truncate ${
+                      section.visible
+                        ? ""
+                        : "line-through decoration-mh-field"
+                    }`}
+                  >
+                    {section.title}
+                  </span>
+                </button>
+
+                {/* Show / hide in preview */}
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    dispatch({
+                      type: "TOGGLE_SECTION_VISIBILITY",
+                      sectionId: section.id,
+                    });
+                  }}
+                  aria-pressed={section.visible}
+                  aria-label={`${section.visible ? "Hide" : "Show"} ${section.title} on resume`}
+                  title={
+                    section.visible
+                      ? "Hide section in preview"
+                      : "Section is hidden. Click to show"
+                  }
+                  className="flex size-10 shrink-0 items-center justify-center rounded-full text-mh-muted transition-colors hover:bg-mh-line-soft hover:text-mh-ink cursor-pointer"
+                >
+                  {section.visible ? (
+                    <Eye className="h-4 w-4" aria-hidden="true" />
+                  ) : (
+                    <EyeOff className="h-4 w-4" aria-hidden="true" />
+                  )}
+                </button>
               </div>
             );
           })}
@@ -184,62 +244,85 @@ export function FormPanel({
           <button
             type="button"
             onClick={onClickAddCustomSection}
-            className="group flex items-center justify-center gap-1.5 rounded-xl border-2 border-dashed border-slate-200 bg-slate-50/50 p-2 text-xs font-bold text-slate-600 transition-all hover:border-indigo-400 hover:bg-indigo-50/30 hover:text-indigo-600 active:scale-[0.98] cursor-pointer"
+            className="flex min-h-[46px] min-w-0 items-center justify-center gap-2 rounded-full border-[1.5px] border-dashed border-mh-field bg-white px-4 text-sm font-bold text-mh-accent-ink transition-colors duration-200 hover:bg-mh-soft active:scale-[0.98] cursor-pointer"
             title="Add a new custom section tab"
           >
-            <PlusCircle className="h-4 w-4 text-slate-400 group-hover:text-indigo-600 transition-colors" />
-            <span className="truncate">+ Custom</span>
+            <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span className="truncate">Custom</span>
           </button>
         </div>
-      </div>
+      </nav>
 
       {/* Active Section Form Area */}
-      <div className="flex-1 overflow-y-auto p-4 sm:p-5">
+      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-6">
         {activeSection ? (
           <SectionCard
+            key={activeSection.id}
             section={activeSection}
             dispatch={dispatch}
             isFirst={activeIndex === 0}
-            isLast={activeIndex === state.sectionOrder.length - 1}
+            isLast={activeIndex === totalSections - 1}
             onMoveUp={() => onClickMoveUp(activeIndex)}
             onMoveDown={() => onClickMoveDown(activeIndex)}
+            stepNumber={activeIndex + 1}
+            totalSteps={totalSections}
           />
         ) : (
-          <div className="flex h-40 items-center justify-center rounded-xl border border-dashed border-slate-200 text-slate-400 text-sm">
+          <div className="flex h-40 items-center justify-center rounded-[18px] border border-dashed border-mh-field text-sm text-mh-muted">
             No active section selected
           </div>
         )}
       </div>
 
       {/* Bottom Stepper Bar */}
-      <div className="sticky bottom-0 z-10 flex items-center justify-between border-t border-slate-200 bg-white px-5 py-3 shadow-md">
-        <button
-          type="button"
-          onClick={onClickBack}
-          disabled={activeIndex === 0}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-bold text-slate-700 shadow-2xs transition-all hover:bg-slate-50 active:bg-slate-100 disabled:opacity-40 disabled:hover:bg-white cursor-pointer"
+      <div className="shrink-0 border-t border-mh-line-soft bg-white px-5 pb-4 pt-3 sm:px-6">
+        <div
+          role="progressbar"
+          aria-label="Section progress"
+          aria-valuemin={1}
+          aria-valuemax={totalSections}
+          aria-valuenow={activeIndex + 1}
+          className="mb-3 flex gap-1"
         >
-          <ChevronLeft className="h-4 w-4" />
-          <span>Back</span>
-        </button>
+          {state.sectionOrder.map((sectionId, index) => (
+            <div
+              key={sectionId}
+              className={`h-1.5 flex-1 rounded-full transition-colors duration-300 ${
+                index < activeIndex
+                  ? "bg-mh-ink"
+                  : index === activeIndex
+                    ? "bg-mh-accent"
+                    : "bg-mh-line-soft"
+              }`}
+            />
+          ))}
+        </div>
 
-        <span className="text-xs font-semibold text-slate-400">
-          Section {activeIndex + 1} of {state.sectionOrder.length}
-        </span>
+        <div className="flex items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={onClickBack}
+            disabled={activeIndex === 0}
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-mh-field bg-white px-5 text-[15px] font-bold text-mh-ink transition-colors duration-200 hover:bg-mh-soft active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:bg-white cursor-pointer"
+          >
+            <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+            <span>Back</span>
+          </button>
 
-        <button
-          type="button"
-          onClick={onClickNext}
-          className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white shadow-2xs transition-all hover:bg-slate-800 active:bg-slate-950 cursor-pointer"
-        >
-          <span>
-            {activeIndex === state.sectionOrder.length - 1
-              ? "Print / Export"
-              : "Next"}
+          <span className="hidden min-w-0 truncate text-[13px] text-mh-muted min-[420px]:block">
+            {nextSection ? `Next: ${nextSection.title}` : "Last section"}
           </span>
-          <ChevronRight className="h-4 w-4" />
-        </button>
+
+          <button
+            type="button"
+            onClick={onClickNext}
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-full bg-mh-accent px-5 text-[15px] font-bold text-white shadow-[0_2px_6px_rgba(191,55,24,0.25)] transition-colors duration-200 hover:bg-mh-accent-hover active:scale-[0.97] cursor-pointer"
+          >
+            <span>{nextSection ? "Next" : "Print / Export"}</span>
+            <ChevronRight className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
       </div>
-    </div>
+    </section>
   );
 }

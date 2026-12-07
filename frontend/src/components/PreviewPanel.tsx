@@ -135,23 +135,23 @@ export function PreviewPanel({
   return (
     <div
       ref={outerRef}
-      className={`flex-1 min-w-0 min-h-0 flex flex-col bg-zinc-200/90 overflow-hidden ${
+      className={`flex-1 min-w-0 min-h-0 flex flex-col bg-mh-line-soft overflow-hidden ${
         className ?? "lg:h-full"
       }`}
     >
       {/* Top Toolbar for Resume Preview Section */}
-      <div className="no-print bg-white border-b border-zinc-200 px-3 sm:px-4 py-2 flex items-center justify-between gap-3 shadow-2xs z-10 select-none shrink-0 flex-wrap sm:flex-nowrap">
+      <div className="mh-builder no-print bg-white border-b border-mh-line-soft px-3 sm:px-4 py-2 flex items-center justify-between gap-x-3 gap-y-2 z-10 select-none shrink-0 flex-wrap">
         {/* Left Group: Page Format & Page Count & Optional Label */}
         <div className="flex items-center gap-3">
           {label && (
             <div className="flex items-center gap-2 mr-1">
-              <span className="text-xs sm:text-sm font-bold text-zinc-900 truncate">
+              <span className="text-sm font-bold text-mh-ink truncate">
                 {label}
               </span>
               {badgeText && (
                 <span
                   className={`rounded-full px-2 py-0.5 text-[10px] font-bold shrink-0 ${
-                    badgeColor || "bg-zinc-100 text-zinc-700"
+                    badgeColor || "bg-mh-soft text-mh-ink"
                   }`}
                 >
                   {badgeText}
@@ -161,10 +161,10 @@ export function PreviewPanel({
           )}
 
           <div className="flex items-center gap-1.5">
-            <span className="text-[11px] font-bold text-zinc-400 uppercase tracking-wider hidden sm:inline">
+            <span className="text-xs font-bold text-mh-muted uppercase tracking-wider hidden sm:inline">
               Format:
             </span>
-            <div className="inline-flex rounded-lg bg-zinc-100 p-0.5 border border-zinc-200">
+            <div role="group" aria-label="Paper format" className="inline-flex gap-0.5 rounded-full bg-mh-soft p-[3px]">
               {(Object.keys(PAGE_FORMATS) as PageFormat[]).map((fmtKey) => {
                 const isActive = pageFormat === fmtKey;
                 return (
@@ -172,10 +172,11 @@ export function PreviewPanel({
                     key={fmtKey}
                     type="button"
                     onClick={() => setPageFormat(fmtKey)}
-                    className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+                    aria-pressed={isActive}
+                    className={`min-h-[38px] px-4 text-sm font-semibold rounded-full transition-colors duration-200 cursor-pointer ${
                       isActive
-                        ? "bg-white text-indigo-700 shadow-xs"
-                        : "text-zinc-600 hover:text-zinc-900"
+                        ? "bg-white text-mh-accent-ink font-bold shadow-[0_1px_2px_rgba(18,38,58,0.15)]"
+                        : "text-mh-muted hover:text-mh-ink"
                     }`}
                   >
                     {fmtKey.toUpperCase()}
@@ -185,8 +186,8 @@ export function PreviewPanel({
             </div>
           </div>
 
-          <div className="flex items-center gap-1 text-xs font-medium text-zinc-500">
-            <FileText className="h-3.5 w-3.5 text-zinc-400" />
+          <div className="flex items-center gap-1.5 text-[13px] font-medium text-mh-muted">
+            <FileText className="h-3.5 w-3.5" aria-hidden="true" />
             <span>
               {numPages} {numPages === 1 ? "Page" : "Pages"}
             </span>
@@ -195,39 +196,42 @@ export function PreviewPanel({
 
         {/* Right Group: Zoom Controls & Download Dropdown */}
         <div className="flex items-center gap-2.5 sm:gap-3">
-          <div className="inline-flex items-center rounded-lg bg-zinc-100 p-0.5 border border-zinc-200">
+          <div className="inline-flex items-center rounded-full border border-mh-line bg-white">
             <button
               type="button"
               onClick={handleZoomOut}
               title="Zoom Out"
-              className="p-1 text-zinc-600 hover:text-zinc-900 hover:bg-white rounded transition-colors cursor-pointer"
+              aria-label="Zoom out"
+              className="flex size-11 items-center justify-center rounded-full text-mh-muted hover:bg-mh-soft hover:text-mh-ink transition-colors cursor-pointer"
             >
-              <ZoomOut className="h-3.5 w-3.5" />
+              <ZoomOut className="h-4 w-4" aria-hidden="true" />
             </button>
-            <span className="px-2 text-[11px] font-bold text-zinc-600 min-w-[42px] text-center">
+            <span className="min-w-[48px] text-center text-[13px] font-bold text-mh-ink">
               {Math.round(scale * 100)}%
             </span>
             <button
               type="button"
               onClick={handleZoomIn}
               title="Zoom In"
-              className="p-1 text-zinc-600 hover:text-zinc-900 hover:bg-white rounded transition-colors cursor-pointer"
+              aria-label="Zoom in"
+              className="flex size-11 items-center justify-center rounded-full text-mh-muted hover:bg-mh-soft hover:text-mh-ink transition-colors cursor-pointer"
             >
-              <ZoomIn className="h-3.5 w-3.5" />
+              <ZoomIn className="h-4 w-4" aria-hidden="true" />
             </button>
             {zoomLevel !== 1.0 && (
               <button
                 type="button"
                 onClick={handleZoomReset}
                 title="Reset Zoom"
-                className="p-1 text-zinc-400 hover:text-indigo-600 hover:bg-white rounded transition-colors cursor-pointer"
+                aria-label="Reset zoom"
+                className="flex size-11 items-center justify-center rounded-full text-mh-muted hover:bg-mh-soft hover:text-mh-accent transition-colors cursor-pointer"
               >
-                <RotateCcw className="h-3 w-3" />
+                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
             )}
           </div>
 
-          <div className="h-4 w-px bg-zinc-200 hidden sm:block" />
+          <div className="h-6 w-px bg-mh-line hidden sm:block" />
 
           <ExportDropdown
             state={state}

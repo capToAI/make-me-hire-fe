@@ -98,14 +98,14 @@ function BulletItem({
       {...cardProps}
       className={`group flex items-start gap-2.5 rounded-xl border p-2 sm:p-2.5 transition-all ${
         isOver
-          ? "border-indigo-500 bg-indigo-50/60 ring-2 ring-indigo-500/20 shadow-sm"
-          : "border-slate-200 bg-white hover:border-slate-300 shadow-2xs"
+          ? "border-mh-accent bg-mh-accent-tint/60 ring-2 ring-mh-accent/20 shadow-sm"
+          : "border-mh-line bg-white hover:border-mh-field shadow-2xs"
       }`}
     >
       <button
         type="button"
         {...handleProps}
-        className="mt-2 shrink-0 cursor-grab touch-none rounded-md p-1 text-slate-300 hover:bg-slate-100 hover:text-slate-600 active:cursor-grabbing transition-colors"
+        className="mt-2 shrink-0 cursor-grab touch-none rounded-md p-1 text-mh-field hover:bg-mh-soft hover:text-mh-muted active:cursor-grabbing transition-colors"
         title="Drag to reorder bullet point"
       >
         <GripVertical className="h-4 w-4" />
@@ -114,7 +114,7 @@ function BulletItem({
       <div className="flex-1 min-w-0">
         <textarea
           ref={textareaRef}
-          className="w-full rounded-lg border-0 bg-transparent px-2 py-1 text-sm leading-relaxed text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-0 min-h-[42px] resize-none overflow-hidden"
+          className="w-full rounded-lg border-0 bg-transparent px-2 py-1 text-sm leading-relaxed text-mh-ink placeholder:text-mh-muted focus:outline-none focus:ring-0 min-h-[42px] resize-none overflow-hidden"
           rows={1}
           value={bullet}
           onChange={(e) => onUpdate(e.target.value)}
@@ -127,7 +127,7 @@ function BulletItem({
         type="button"
         onClick={onRemove}
         aria-label="Remove bullet"
-        className="mt-2 shrink-0 rounded-lg p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600 transition-colors cursor-pointer"
+        className="mt-2 shrink-0 rounded-lg p-1 text-mh-muted hover:bg-mh-danger-tint hover:text-mh-danger transition-colors cursor-pointer"
         title="Delete bullet point"
       >
         <X className="h-4 w-4" />
@@ -242,12 +242,12 @@ export function ProjectsFields({
   return (
     <div className="space-y-4">
       {refineError && (
-        <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700 flex items-center justify-between">
+        <div className="rounded-xl border border-mh-danger-line bg-mh-danger-tint p-3 text-xs text-mh-danger flex items-center justify-between">
           <span>{refineError}</span>
           <button
             type="button"
             onClick={() => setRefineError(null)}
-            className="text-rose-500 hover:text-rose-700 p-1"
+            className="text-mh-danger hover:text-mh-danger p-1"
           >
             <X className="h-3.5 w-3.5" />
           </button>
@@ -265,8 +265,8 @@ export function ProjectsFields({
             {...getCardProps(index)}
             className={`rounded-2xl border transition-all ${
               overIndex === index
-                ? "border-indigo-500 bg-indigo-50/40 ring-2 ring-indigo-500/20 shadow-sm"
-                : "border-slate-200 bg-slate-50/50 hover:border-slate-300"
+                ? "border-mh-accent bg-mh-accent-tint/40 ring-2 ring-mh-accent/20 shadow-sm"
+                : "border-mh-line bg-mh-soft/50 hover:border-mh-field"
             }`}
           >
             {/* Card Accordion Header */}
@@ -275,7 +275,7 @@ export function ProjectsFields({
                 <button
                   type="button"
                   {...getHandleProps(index)}
-                  className="cursor-grab touch-none rounded-md p-1 text-slate-300 hover:bg-slate-200/60 hover:text-slate-600 active:cursor-grabbing transition-colors shrink-0"
+                  className="cursor-grab touch-none rounded-md p-1 text-mh-field hover:bg-mh-line/60 hover:text-mh-muted active:cursor-grabbing transition-colors shrink-0"
                   title="Drag to reorder project"
                 >
                   <GripVertical className="h-4 w-4" />
@@ -286,12 +286,12 @@ export function ProjectsFields({
                   onClick={() =>
                     setCollapsed((c) => ({ ...c, [entry.id]: !c[entry.id] }))
                   }
-                  className="flex min-w-0 flex-1 items-center gap-2 text-left text-sm font-bold text-slate-800 hover:text-indigo-600 transition-colors"
+                  className="flex min-w-0 flex-1 items-center gap-2 text-left text-sm font-bold text-mh-ink hover:text-mh-accent transition-colors"
                 >
                   {isCollapsed ? (
-                    <ChevronDown className="h-4 w-4 text-slate-400 shrink-0 transition-transform" />
+                    <ChevronDown className="h-4 w-4 text-mh-muted shrink-0 transition-transform" />
                   ) : (
-                    <ChevronUp className="h-4 w-4 text-slate-400 shrink-0 transition-transform" />
+                    <ChevronUp className="h-4 w-4 text-mh-muted shrink-0 transition-transform" />
                   )}
                   <span className="truncate uppercase tracking-tight">{label}</span>
                 </button>
@@ -306,7 +306,7 @@ export function ProjectsFields({
                     entryId: entry.id,
                   })
                 }
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 transition-colors cursor-pointer shrink-0"
+                className="rounded-lg p-1.5 text-mh-muted hover:bg-mh-danger-tint hover:text-mh-danger transition-colors cursor-pointer shrink-0"
                 title="Delete project"
               >
                 <Trash2 className="h-4 w-4" />
@@ -315,7 +315,7 @@ export function ProjectsFields({
 
             {/* Expanded Form Fields */}
             {!isCollapsed && (
-              <div className="space-y-4 border-t border-slate-200 bg-white p-4 sm:p-5 rounded-b-2xl">
+              <div className="space-y-4 border-t border-mh-line bg-white p-4 sm:p-5 rounded-b-2xl">
                 {/* 2-Column: Project Name & Link */}
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <div>
@@ -346,7 +346,7 @@ export function ProjectsFields({
                 {/* Description & Bullets */}
                 <div className="space-y-2.5 pt-1">
                   <div className="flex items-center justify-between">
-                    <label className="text-xs font-bold text-slate-800">
+                    <label className="text-xs font-bold text-mh-ink">
                       Description
                     </label>
 
@@ -355,7 +355,7 @@ export function ProjectsFields({
                       type="button"
                       onClick={() => handleRefineWithAi(entry)}
                       disabled={isRefining}
-                      className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-bold text-white shadow-xs bg-gradient-to-r from-purple-600 via-pink-600 to-rose-500 hover:opacity-95 active:scale-[0.98] transition-all cursor-pointer disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-bold text-white shadow-xs bg-mh-accent hover:bg-mh-accent-hover active:scale-[0.98] transition-all cursor-pointer disabled:opacity-50"
                       title="Refine bullets with AI"
                     >
                       {isRefining ? (
@@ -406,7 +406,7 @@ export function ProjectsFields({
                           bullets: [...entry.bullets, ""],
                         })
                       }
-                      className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 hover:text-indigo-600 transition-colors cursor-pointer"
+                      className="inline-flex items-center gap-1.5 text-xs font-semibold text-mh-ink hover:text-mh-accent transition-colors cursor-pointer"
                     >
                       <Plus className="h-3.5 w-3.5" />
                       <span>Add point</span>
@@ -414,15 +414,15 @@ export function ProjectsFields({
                   </div>
 
                   {/* Helper Tip Text */}
-                  <p className="text-[11.5px] leading-relaxed text-slate-400 pt-0.5">
+                  <p className="text-[11.5px] leading-relaxed text-mh-muted pt-0.5">
                     Each point becomes a bullet on the resume. Select text and press
                     ⌘+B (Ctrl+B on Windows) to bold it.
                   </p>
                 </div>
 
                 {/* Tools & Technologies Section */}
-                <div className="space-y-2.5 pt-2 border-t border-slate-100">
-                  <label className="text-xs font-bold text-slate-800">
+                <div className="space-y-2.5 pt-2 border-t border-mh-line-soft">
+                  <label className="text-xs font-bold text-mh-ink">
                     Tools & Technologies
                   </label>
 
@@ -449,7 +449,7 @@ export function ProjectsFields({
                     <button
                       type="button"
                       onClick={() => addTechnology(entry.id)}
-                      className="inline-flex items-center gap-1 shrink-0 rounded-xl bg-slate-100 px-3.5 py-2 text-xs font-bold text-slate-700 transition-all hover:bg-slate-200 active:scale-[0.98] cursor-pointer"
+                      className="inline-flex items-center gap-1 shrink-0 rounded-xl bg-mh-soft px-3.5 py-2 text-xs font-bold text-mh-ink transition-all hover:bg-mh-line active:scale-[0.98] cursor-pointer"
                     >
                       <Plus className="h-3.5 w-3.5" />
                       <span>Add</span>
@@ -462,14 +462,14 @@ export function ProjectsFields({
                       {entry.technologies.map((tech, techIndex) => (
                         <span
                           key={`${tech}-${techIndex}`}
-                          className="inline-flex items-center gap-1.5 rounded-full bg-black px-3 py-1 text-xs font-semibold text-white shadow-2xs transition-all hover:bg-slate-800 select-none"
+                          className="inline-flex items-center gap-1.5 rounded-full bg-black px-3 py-1 text-xs font-semibold text-white shadow-2xs transition-all hover:bg-mh-ink select-none"
                         >
                           <span>{tech}</span>
                           <button
                             type="button"
                             onClick={() => removeTechnology(entry.id, techIndex)}
                             aria-label={`Remove ${tech}`}
-                            className="rounded-full p-0.5 text-slate-300 hover:text-white transition-colors cursor-pointer"
+                            className="rounded-full p-0.5 text-mh-field hover:text-white transition-colors cursor-pointer"
                           >
                             <X className="h-3 w-3" />
                           </button>
@@ -488,9 +488,9 @@ export function ProjectsFields({
       <button
         type="button"
         onClick={() => dispatch({ type: "ADD_ENTRY", sectionId })}
-        className="inline-flex w-full items-center justify-center gap-2 rounded-xl border-2 border-dashed border-slate-200 bg-slate-50/50 py-3 px-4 text-xs font-bold text-slate-600 transition-all hover:border-indigo-400 hover:bg-indigo-50/30 hover:text-indigo-600 active:scale-[0.99] cursor-pointer"
+        className="inline-flex w-full items-center justify-center gap-2 rounded-xl border-2 border-dashed border-mh-line bg-mh-soft/50 py-3 px-4 text-xs font-bold text-mh-muted transition-all hover:border-mh-accent hover:bg-mh-accent-tint/30 hover:text-mh-accent active:scale-[0.99] cursor-pointer"
       >
-        <Plus className="h-4 w-4 text-indigo-600" />
+        <Plus className="h-4 w-4 text-mh-accent" />
         <span>Add project</span>
       </button>
 

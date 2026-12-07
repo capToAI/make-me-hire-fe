@@ -2,25 +2,29 @@
 
 import { useState, useRef, ChangeEvent, DragEvent } from "react";
 import { useRouter } from "next/navigation";
-import {
-  FilePlus2,
-  UploadCloud,
-  X,
-  FileCheck,
-  RefreshCw,
-  Sparkles,
-  ArrowRight,
-  CheckCircle2,
-} from "lucide-react";
+import { FilePlus2, UploadCloud, X, Sparkles } from "lucide-react";
+
 import { extractResumeFromPdf, createResumeRecord } from "@/lib/api";
 import { createDefaultResume } from "@/lib/defaultResume";
 import type { ResumeState } from "@/lib/types";
+import { ModalShell } from "@/components/ui/ModalShell";
+import { mhIconButtonClass } from "@/components/ui/themeClasses";
+
+import { CreateResumeBlankPanel } from "./CreateResumeBlankPanel";
+import { CreateResumeImportPanel } from "./CreateResumeImportPanel";
 
 interface CreateResumeModalProps {
   isOpen: boolean;
   onClose: () => void;
   initialMode?: "blank" | "import";
 }
+
+type CreateMode = "blank" | "import";
+
+const MODE_TABS: { id: CreateMode; label: string; Icon: typeof FilePlus2 }[] = [
+  { id: "blank", label: "Blank canvas", Icon: FilePlus2 },
+  { id: "import", label: "Import from PDF", Icon: UploadCloud },
+];
 
 export function CreateResumeModal({
   isOpen,
@@ -30,14 +34,19 @@ export function CreateResumeModal({
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const [mode, setMode] = useState<"blank" | "import">(initialMode);
+  const [mode, setMode] = useState<CreateMode>(initialMode);
+  const [wasOpen, setWasOpen] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [loadingStep, setLoadingStep] = useState("");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  if (!isOpen) return null;
+  // Each time the modal opens, start in the mode the opener asked for
+  if (isOpen !== wasOpen) {
+    setWasOpen(isOpen);
+    if (isOpen) setMode(initialMode);
+  }
 
   const validateAndSetFile = (file: File) => {
     setErrorMessage(null);
@@ -75,6 +84,16 @@ export function CreateResumeModal({
     if (e.dataTransfer.files && e.dataTransfer.files[0]) {
       validateAndSetFile(e.dataTransfer.files[0]);
     }
+  };
+
+  const handleRemoveFile = () => {
+    setSelectedFile(null);
+    if (fileInputRef.current) fileInputRef.current.value = "";
+  };
+
+  const handleChangeMode = (nextMode: CreateMode) => {
+    setMode(nextMode);
+    setErrorMessage(null);
   };
 
   // 1. Create Blank Resume
@@ -151,206 +170,90 @@ export function CreateResumeModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs animate-in fade-in duration-150">
-      <div className="relative w-full max-w-lg rounded-2xl bg-white p-6 sm:p-7 shadow-2xl border border-slate-200 animate-in zoom-in-95 duration-150 max-h-[90vh] overflow-y-auto">
-        {/* Close Button */}
+    <ModalShell
+      isOpen={isOpen}
+      onClose={onClose}
+      isBusy={isLoading}
+      labelledBy="create-resume-title"
+    >
+      <div className="relative p-6 sm:p-7">
         <button
           type="button"
           onClick={onClose}
           disabled={isLoading}
-          className="absolute right-4 top-4 text-slate-400 hover:text-slate-600 p-1.5 rounded-lg transition-colors cursor-pointer"
+          aria-label="Close"
+          className={`${mhIconButtonClass} absolute top-3 right-3`}
         >
-          <X className="h-5 w-5" />
+          <X className="h-5 w-5" aria-hidden="true" />
         </button>
 
         {/* Header */}
-        <div className="flex items-center gap-3.5 mb-5">
-          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600 border border-indigo-100">
-            <Sparkles className="h-5 w-5" />
+        <div className="mb-5 flex items-center gap-4 pr-10">
+          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-mh-accent-tint text-mh-accent">
+            <Sparkles className="h-5 w-5" aria-hidden="true" />
           </div>
           <div>
-            <h2 className="text-xl font-bold text-slate-900 tracking-tight">
-              Create New Resume
+            <h2
+              id="create-resume-title"
+              className="font-display text-xl font-semibold text-mh-ink"
+            >
+              Create new resume
             </h2>
-            <p className="text-xs text-slate-500 font-medium">
-              Name & role are automatically derived from your resume content
+            <p className="text-sm text-mh-muted">
+              Name &amp; role are automatically derived from your resume content
             </p>
           </div>
         </div>
 
-        {/* Mode Selector Tabs */}
-        <div className="grid grid-cols-2 gap-2 mb-6 p-1 rounded-xl bg-slate-100/80 border border-slate-200/60">
-          <button
-            type="button"
-            onClick={() => {
-              setMode("blank");
-              setErrorMessage(null);
-            }}
-            disabled={isLoading}
-            className={`flex items-center justify-center gap-2 py-2 px-3 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-              mode === "blank"
-                ? "bg-white text-indigo-900 shadow-2xs"
-                : "text-slate-600 hover:text-slate-900"
-            }`}
-          >
-            <FilePlus2 className="h-3.5 w-3.5" />
-            <span>Blank Canvas</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setMode("import");
-              setErrorMessage(null);
-            }}
-            disabled={isLoading}
-            className={`flex items-center justify-center gap-2 py-2 px-3 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-              mode === "import"
-                ? "bg-white text-indigo-900 shadow-2xs"
-                : "text-slate-600 hover:text-slate-900"
-            }`}
-          >
-            <UploadCloud className="h-3.5 w-3.5" />
-            <span>Import from PDF</span>
-          </button>
+        {/* Mode selector */}
+        <div
+          role="group"
+          aria-label="How do you want to start?"
+          className="mb-6 grid grid-cols-2 gap-1 rounded-full bg-mh-soft p-1"
+        >
+          {MODE_TABS.map(({ id, label, Icon }) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => handleChangeMode(id)}
+              disabled={isLoading}
+              aria-pressed={mode === id}
+              className={`flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-full px-3 text-sm font-bold transition-colors disabled:cursor-not-allowed ${
+                mode === id
+                  ? "bg-mh-ink text-white"
+                  : "text-mh-muted hover:text-mh-ink"
+              }`}
+            >
+              <Icon className="hidden h-4 w-4 sm:block" aria-hidden="true" />
+              <span>{label}</span>
+            </button>
+          ))}
         </div>
 
-        {/* Tab 1: Blank Canvas */}
-        {mode === "blank" && (
-          <div className="space-y-5">
-            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-2.5">
-              <div className="flex items-center gap-2.5 text-xs text-slate-700 font-medium">
-                <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
-                <span>Pre-filled standard ATS sections (Experience, Skills, Education)</span>
-              </div>
-              <div className="flex items-center gap-2.5 text-xs text-slate-700 font-medium">
-                <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
-                <span>Resume name & position automatically sync as you edit Personal Info</span>
-              </div>
-              <div className="flex items-center gap-2.5 text-xs text-slate-700 font-medium">
-                <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
-                <span>Automatic cloud saving to your account</span>
-              </div>
-            </div>
-
-            {errorMessage && (
-              <div className="rounded-xl bg-rose-50 border border-rose-200 p-3 text-xs text-rose-700">
-                {errorMessage}
-              </div>
-            )}
-
-            <button
-              type="button"
-              onClick={handleCreateBlank}
-              disabled={isLoading}
-              className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 px-5 py-3 text-sm font-bold text-white shadow-xs hover:bg-indigo-700 active:bg-indigo-800 transition-all cursor-pointer disabled:opacity-50"
-            >
-              {isLoading ? (
-                <>
-                  <RefreshCw className="h-4 w-4 animate-spin" />
-                  <span>{loadingStep || "Creating resume…"}</span>
-                </>
-              ) : (
-                <>
-                  <span>Start Blank Resume</span>
-                  <ArrowRight className="h-4 w-4" />
-                </>
-              )}
-            </button>
-          </div>
-        )}
-
-        {/* Tab 2: Import PDF */}
-        {mode === "import" && (
-          <div className="space-y-4">
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".pdf,application/pdf"
-              onChange={handleFileChange}
-              disabled={isLoading}
-              className="hidden"
-              id="modal-pdf-file-upload"
-            />
-
-            {!selectedFile ? (
-              <div
-                onClick={() => !isLoading && fileInputRef.current?.click()}
-                onDragOver={handleDragOver}
-                onDragLeave={handleDragLeave}
-                onDrop={handleDrop}
-                className={`border-2 border-dashed rounded-xl p-6 text-center transition-all cursor-pointer select-none flex flex-col items-center justify-center gap-2 ${
-                  isDragging
-                    ? "border-indigo-500 bg-indigo-50/70"
-                    : "border-slate-200 bg-slate-50/70 hover:border-indigo-400 hover:bg-indigo-50/30"
-                }`}
-              >
-                <UploadCloud className="h-8 w-8 text-indigo-500" />
-                <p className="text-xs sm:text-sm font-semibold text-slate-800">
-                  Click to browse or drag & drop PDF resume
-                </p>
-                <p className="text-[11px] text-slate-400">
-                  Our AI extracts your candidate name, position, and work history
-                </p>
-              </div>
-            ) : (
-              <div className="rounded-xl border border-indigo-200 bg-indigo-50/50 p-4 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-indigo-600 text-white shadow-xs">
-                    <FileCheck className="h-5 w-5" />
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-xs sm:text-sm font-bold text-slate-900 truncate">
-                      {selectedFile.name}
-                    </p>
-                    <p className="text-[11px] text-slate-500 font-medium">
-                      {(selectedFile.size / 1024).toFixed(1)} KB
-                    </p>
-                  </div>
-                </div>
-
-                {!isLoading && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedFile(null);
-                      if (fileInputRef.current) fileInputRef.current.value = "";
-                    }}
-                    className="text-slate-400 hover:text-slate-700 p-1.5 rounded-lg hover:bg-white transition-colors cursor-pointer"
-                    title="Remove file"
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
-                )}
-              </div>
-            )}
-
-            {errorMessage && (
-              <div className="rounded-xl bg-rose-50 border border-rose-200 p-3 text-xs text-rose-700">
-                {errorMessage}
-              </div>
-            )}
-
-            <button
-              type="button"
-              onClick={handleImportPdf}
-              disabled={isLoading || !selectedFile}
-              className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 px-5 py-3 text-sm font-bold text-white shadow-xs hover:bg-indigo-700 active:bg-indigo-800 transition-all cursor-pointer disabled:opacity-50"
-            >
-              {isLoading ? (
-                <>
-                  <RefreshCw className="h-4 w-4 animate-spin" />
-                  <span>{loadingStep || "Extracting & creating…"}</span>
-                </>
-              ) : (
-                <>
-                  <span>{selectedFile ? "Extract & Load Into Editor" : "Select PDF Resume"}</span>
-                  <ArrowRight className="h-4 w-4" />
-                </>
-              )}
-            </button>
-          </div>
+        {mode === "blank" ? (
+          <CreateResumeBlankPanel
+            isLoading={isLoading}
+            loadingStep={loadingStep}
+            errorMessage={errorMessage}
+            onClickStart={handleCreateBlank}
+          />
+        ) : (
+          <CreateResumeImportPanel
+            fileInputRef={fileInputRef}
+            selectedFile={selectedFile}
+            isDragging={isDragging}
+            isLoading={isLoading}
+            loadingStep={loadingStep}
+            errorMessage={errorMessage}
+            onChangeFile={handleFileChange}
+            onDragOver={handleDragOver}
+            onDragLeave={handleDragLeave}
+            onDrop={handleDrop}
+            onClickRemoveFile={handleRemoveFile}
+            onClickImport={handleImportPdf}
+          />
         )}
       </div>
-    </div>
+    </ModalShell>
   );
 }
