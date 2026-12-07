@@ -10,6 +10,64 @@
   --color-foreground: var(--foreground);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
+
+  /* MakeMeHire "soft cards" theme (landing page + dashboard) */
+  --color-mh-bg: #e9eff3;
+  --color-mh-surface: #ffffff;
+  --color-mh-ink: #12263a;
+  --color-mh-muted: #46596b;
+  --color-mh-line: #d5dee6;
+  --color-mh-line-soft: #dce4ea;
+  --color-mh-soft: #f2f5f8;
+  --color-mh-accent: #bf3718;
+  --color-mh-accent-hover: #a22d12;
+  --color-mh-accent-tint: #fbe3dc;
+  --color-mh-accent-ink: #8f2610;
+  --color-mh-danger: #c62f3a;
+  --color-mh-danger-tint: #fde4e1;
+  --color-mh-danger-line: #e59a93;
+  --color-mh-danger-ink: #6e1a12;
+  --color-mh-warn-tint: #fff3d1;
+  --color-mh-warn-line: #e0b84a;
+  --color-mh-warn-ink: #5a4300;
+  --color-mh-field: #7a8fa1;
+  --font-display: var(--font-outfit), ui-sans-serif, system-ui, sans-serif;
+  --font-body: var(--font-dm-sans), ui-sans-serif, system-ui, sans-serif;
+  --shadow-mh-card: 0 1px 2px rgba(18, 38, 58, 0.06),
+    0 12px 32px rgba(18, 38, 58, 0.08);
+  --shadow-mh-lift: 0 2px 4px rgba(18, 38, 58, 0.08),
+    0 18px 40px rgba(18, 38, 58, 0.14);
+}
+
+/* Wrapper for pages that use the soft cards theme */
+.mh-theme {
+  background: var(--color-mh-bg);
+  color: var(--color-mh-ink);
+  font-family: var(--font-body);
+  font-size: 16px;
+  line-height: 1.5;
+}
+
+.mh-theme :focus-visible {
+  outline: 3px solid var(--color-mh-ink);
+  outline-offset: 2px;
+}
+
+dialog.mh-dialog :focus-visible {
+  outline: 3px solid var(--color-mh-ink);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mh-theme *,
+  .mh-theme *::before,
+  .mh-theme *::after,
+  dialog.mh-dialog,
+  dialog.mh-dialog * {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
 
 @media (prefers-color-scheme: dark) {

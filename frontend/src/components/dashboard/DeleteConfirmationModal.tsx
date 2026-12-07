@@ -2,7 +2,15 @@
 
 import { useState } from "react";
 import { AlertTriangle, Loader2, Trash2, X } from "lucide-react";
+
 import type { ResumeListItem } from "@/lib/types";
+import { ModalShell } from "@/components/ui/ModalShell";
+import {
+  mhDangerButtonClass,
+  mhErrorBoxClass,
+  mhIconButtonClass,
+  mhSecondaryButtonClass,
+} from "@/components/ui/themeClasses";
 
 interface DeleteConfirmationModalProps {
   resume: ResumeListItem | null;
@@ -20,7 +28,7 @@ export function DeleteConfirmationModal({
   const [isDeleting, setIsDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  if (!isOpen || !resume) return null;
+  if (!resume) return null;
 
   const handleDelete = async () => {
     setIsDeleting(true);
@@ -37,56 +45,61 @@ export function DeleteConfirmationModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs animate-in fade-in duration-150">
-      <div className="relative w-full max-w-md rounded-2xl bg-white p-6 shadow-xl border border-slate-200 animate-in zoom-in-95 duration-150">
-        {/* Close Button */}
+    <ModalShell
+      isOpen={isOpen}
+      onClose={onClose}
+      isBusy={isDeleting}
+      labelledBy="delete-resume-title"
+      maxWidthClass="max-w-md"
+    >
+      <div className="relative p-6 sm:p-7">
         <button
           type="button"
           onClick={onClose}
           disabled={isDeleting}
-          className="absolute right-4 top-4 text-slate-400 hover:text-slate-600 p-1 rounded-lg transition-colors cursor-pointer"
+          aria-label="Close"
+          className={`${mhIconButtonClass} absolute top-3 right-3`}
         >
-          <X className="h-5 w-5" />
+          <X className="h-5 w-5" aria-hidden="true" />
         </button>
 
-        {/* Warning Icon & Title */}
-        <div className="flex items-center gap-3.5 mb-4">
-          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-rose-50 text-rose-600 border border-rose-100">
-            <AlertTriangle className="h-6 w-6" />
+        {/* Warning icon & title */}
+        <div className="mb-5 flex items-center gap-4 pr-10">
+          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-mh-danger-tint text-mh-danger">
+            <AlertTriangle className="h-6 w-6" aria-hidden="true" />
           </div>
           <div>
-            <h3 className="text-lg font-bold text-slate-900 tracking-tight">
-              Delete Resume?
-            </h3>
-            <p className="text-xs text-slate-500 font-medium">
-              This action cannot be undone.
-            </p>
+            <h2
+              id="delete-resume-title"
+              className="font-display text-xl font-semibold text-mh-ink"
+            >
+              Delete resume?
+            </h2>
+            <p className="text-sm text-mh-muted">This action cannot be undone.</p>
           </div>
         </div>
 
-        {/* Info Box */}
-        <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 mb-5 text-xs text-slate-700">
-          <p className="font-bold text-slate-900 text-sm truncate">
-            {resume.name}
-          </p>
-          <p className="text-slate-500 font-medium mt-0.5 truncate">
-            Target Role: {resume.position}
+        {/* Info box */}
+        <div className="mb-5 rounded-2xl bg-mh-soft p-4">
+          <p className="truncate font-bold text-mh-ink">{resume.name}</p>
+          <p className="mt-0.5 truncate text-sm text-mh-muted">
+            Target role: {resume.position}
           </p>
         </div>
 
         {error && (
-          <div className="mb-4 rounded-xl bg-rose-50 border border-rose-200 p-3 text-xs text-rose-700">
+          <div role="alert" className={`${mhErrorBoxClass} mb-4`}>
             {error}
           </div>
         )}
 
         {/* Buttons */}
-        <div className="flex items-center justify-end gap-2.5">
+        <div className="flex flex-wrap items-center justify-end gap-3">
           <button
             type="button"
             onClick={onClose}
             disabled={isDeleting}
-            className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs sm:text-sm font-semibold text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer disabled:opacity-50"
+            className={mhSecondaryButtonClass}
           >
             Cancel
           </button>
@@ -94,22 +107,22 @@ export function DeleteConfirmationModal({
             type="button"
             onClick={handleDelete}
             disabled={isDeleting}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2 text-xs sm:text-sm font-bold text-white shadow-xs hover:bg-rose-700 active:bg-rose-800 transition-colors cursor-pointer disabled:opacity-50"
+            className={mhDangerButtonClass}
           >
             {isDeleting ? (
               <>
-                <Loader2 className="h-4 w-4 animate-spin" />
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
                 <span>Deleting…</span>
               </>
             ) : (
               <>
-                <Trash2 className="h-4 w-4" />
-                <span>Delete Resume</span>
+                <Trash2 className="h-4 w-4" aria-hidden="true" />
+                <span>Delete resume</span>
               </>
             )}
           </button>
         </div>
       </div>
-    </div>
+    </ModalShell>
   );
 }
