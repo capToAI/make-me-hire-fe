@@ -1,6 +1,10 @@
 "use client";
 
 import { Clipboard, FileCode2, Trash2 } from "lucide-react";
+import {
+  mhSmallButtonClass,
+  mhTextareaClass,
+} from "@/components/ui/themeClasses";
 
 interface JobDescriptionInputProps {
   value: string;
@@ -24,6 +28,8 @@ Requirements & Qualifications:
 - Working knowledge of cloud infrastructure (AWS, Docker, Kubernetes) and CI/CD workflows.
 - Experience writing comprehensive unit and integration tests (Jest, Cypress).
 - Excellent communication skills, system design fundamentals, and team leadership.`;
+
+const MIN_LENGTH = 20;
 
 export function JobDescriptionInput({
   value,
@@ -51,25 +57,27 @@ export function JobDescriptionInput({
     onChange("");
   };
 
+  const isTooShort = value.trim().length < MIN_LENGTH;
+
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <label
           htmlFor="job-description-textarea"
-          className="text-xs sm:text-sm font-bold text-slate-800"
+          className="text-[15px] font-bold text-mh-ink"
         >
           Job Description
         </label>
 
-        <div className="flex items-center gap-1.5 text-xs">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={onClickLoadSample}
             disabled={disabled}
-            className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50/70 px-2 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100 transition-colors cursor-pointer disabled:opacity-50"
+            className={mhSmallButtonClass}
             title="Load a sample job description"
           >
-            <FileCode2 className="h-3 w-3" />
+            <FileCode2 className="h-3.5 w-3.5 text-mh-accent" aria-hidden="true" />
             <span>Sample</span>
           </button>
 
@@ -77,10 +85,10 @@ export function JobDescriptionInput({
             type="button"
             onClick={onClickPaste}
             disabled={disabled}
-            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-50 transition-colors cursor-pointer disabled:opacity-50"
+            className={mhSmallButtonClass}
             title="Paste from clipboard"
           >
-            <Clipboard className="h-3 w-3" />
+            <Clipboard className="h-3.5 w-3.5 text-mh-accent" aria-hidden="true" />
             <span>Paste</span>
           </button>
 
@@ -89,35 +97,42 @@ export function JobDescriptionInput({
               type="button"
               onClick={onClickClear}
               disabled={disabled}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-400 hover:text-rose-600 hover:border-rose-200 hover:bg-rose-50 transition-colors cursor-pointer disabled:opacity-50"
+              aria-label="Clear job description"
+              className={`${mhSmallButtonClass} hover:border-mh-danger hover:bg-mh-danger-tint hover:text-mh-danger-ink`}
               title="Clear text"
             >
-              <Trash2 className="h-3 w-3" />
+              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Clear</span>
             </button>
           )}
         </div>
       </div>
 
-      <div className="relative">
-        <textarea
-          id="job-description-textarea"
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          disabled={disabled}
-          maxLength={20000}
-          placeholder="Paste the full job description from LinkedIn, Indeed, or any job portal..."
-          rows={12}
-          className="w-full resize-y rounded-xl border border-slate-200 bg-white p-3.5 text-xs sm:text-sm leading-relaxed text-slate-800 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-hidden focus:ring-2 focus:ring-indigo-500/20 disabled:bg-slate-50 disabled:text-slate-400"
-        />
-      </div>
+      <textarea
+        id="job-description-textarea"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        disabled={disabled}
+        maxLength={20000}
+        aria-describedby="job-description-hint"
+        placeholder="Paste the full job description from LinkedIn, Indeed, or any job portal..."
+        rows={12}
+        className={mhTextareaClass}
+      />
 
-      <div className="flex items-center justify-between text-[11px] text-slate-400 font-medium px-1">
-        <span>Paste the complete posting. Exact keywords matter for ATS matching.</span>
-        <span className="font-mono">
+      <div
+        id="job-description-hint"
+        className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-1 text-sm"
+      >
+        <span className={isTooShort && value ? "font-semibold text-mh-accent-ink" : "text-mh-muted"}>
+          {isTooShort && value
+            ? `Add at least ${MIN_LENGTH} characters to check your score.`
+            : "Paste the complete posting. Exact keywords matter for ATS matching."}
+        </span>
+        <span className="font-mono text-mh-muted">
           {chars.toLocaleString()} / 20,000
         </span>
       </div>
     </div>
   );
 }
-

@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { signIn } from "next-auth/react";
 import { FilePlus2, FileText } from "lucide-react";
 
@@ -14,18 +15,29 @@ import {
 interface LandingHeaderProps {
   isLoading: boolean;
   user: { name?: string | null; email?: string | null; image?: string | null } | null;
-  onClickNewResume: () => void;
+  onClickNewResume?: () => void;
+  signInCallbackUrl?: string;
 }
 
 const NAV_LINK_CLASS =
-  "inline-flex min-h-11 items-center rounded-full px-1 text-[15px] font-semibold text-mh-muted transition-colors hover:text-mh-ink";
+  "inline-flex min-h-11 items-center rounded-full px-1 text-[15px] font-semibold whitespace-nowrap text-mh-muted transition-colors hover:text-mh-ink";
+const NAV_LINK_ACTIVE_CLASS =
+  "inline-flex min-h-11 items-center rounded-full px-1 text-[15px] font-bold whitespace-nowrap text-mh-ink underline decoration-mh-accent decoration-2 underline-offset-8";
+
+const NAV_ITEM_LIST = [
+  { href: "/", label: "My resumes" },
+  { href: "/ats-score", label: "ATS Checker" },
+  { href: "/tailor", label: "Tailor Resume" },
+];
 
 export function LandingHeader({
   isLoading,
   user,
   onClickNewResume,
+  signInCallbackUrl = "/",
 }: LandingHeaderProps) {
-  const onClickSignIn = () => signIn("google", { callbackUrl: "/" });
+  const pathname = usePathname();
+  const onClickSignIn = () => signIn("google", { callbackUrl: signInCallbackUrl });
 
   return (
     <header className="relative z-40">
@@ -47,12 +59,19 @@ export function LandingHeader({
           aria-label="Main"
           className="order-3 flex basis-full items-center gap-5 sm:order-none sm:basis-auto sm:gap-6"
         >
-          <Link href="/ats-score" className={NAV_LINK_CLASS}>
-            ATS Checker
-          </Link>
-          <Link href="/tailor" className={NAV_LINK_CLASS}>
-            Tailor Resume
-          </Link>
+          {NAV_ITEM_LIST.map((item) => {
+            const isActive = pathname === item.href;
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                aria-current={isActive ? "page" : undefined}
+                className={isActive ? NAV_LINK_ACTIVE_CLASS : NAV_LINK_CLASS}
+              >
+                {item.label}
+              </Link>
+            );
+          })}
         </nav>
 
         {isLoading ? (
@@ -64,14 +83,16 @@ export function LandingHeader({
         ) : user ? (
           <div className="flex items-center gap-2 sm:gap-3">
             <UserMenu user={user} />
-            <button
-              type="button"
-              onClick={onClickNewResume}
-              className={`${mhPrimaryButtonClass} max-sm:hidden`}
-            >
-              <FilePlus2 className="h-4 w-4" aria-hidden="true" />
-              <span>New resume</span>
-            </button>
+            {onClickNewResume && (
+              <button
+                type="button"
+                onClick={onClickNewResume}
+                className={`${mhPrimaryButtonClass} max-sm:hidden`}
+              >
+                <FilePlus2 className="h-4 w-4" aria-hidden="true" />
+                <span>New resume</span>
+              </button>
+            )}
           </div>
         ) : (
           <button

@@ -30,6 +30,11 @@
   --color-mh-warn-tint: #fff3d1;
   --color-mh-warn-line: #e0b84a;
   --color-mh-warn-ink: #5a4300;
+  --color-mh-good: #1f7a4d;
+  --color-mh-good-tint: #e1f3e8;
+  --color-mh-good-line: #8cc9a6;
+  --color-mh-good-ink: #0f4a2e;
+  --color-mh-warn: #a66300;
   --color-mh-field: #7a8fa1;
   --font-display: var(--font-outfit), ui-sans-serif, system-ui, sans-serif;
   --font-body: var(--font-dm-sans), ui-sans-serif, system-ui, sans-serif;

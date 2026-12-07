@@ -24,3 +24,9 @@ export const mhCardClass =
 
 export const mhErrorBoxClass =
   "rounded-2xl border border-mh-danger-line bg-mh-danger-tint p-3 text-sm text-mh-danger-ink";
+
+export const mhTextareaClass =
+  "w-full resize-y rounded-[18px] border border-mh-field bg-white p-4 text-[15px] leading-relaxed text-mh-ink placeholder:text-mh-muted transition-[border-color,box-shadow] duration-200 focus:border-mh-accent focus:outline-none focus:ring-3 focus:ring-mh-accent-tint disabled:cursor-not-allowed disabled:bg-mh-soft disabled:text-mh-muted";
+
+export const mhSmallButtonClass =
+  "inline-flex min-h-9 items-center gap-1.5 rounded-full border border-mh-field bg-white px-3.5 py-1 text-[13px] font-semibold text-mh-ink transition-colors duration-200 hover:bg-mh-soft focus:outline-none focus-visible:ring-3 focus-visible:ring-mh-accent-tint cursor-pointer disabled:cursor-not-allowed disabled:opacity-50";
