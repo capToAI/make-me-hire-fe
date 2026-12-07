@@ -100,19 +100,20 @@ export function ExportDropdown({
         type="button"
         onClick={() => setIsOpen((prev) => !prev)}
         disabled={isExporting}
-        className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200/90 bg-zinc-100/90 px-3 py-1.5 text-xs font-semibold text-zinc-800 shadow-2xs transition-all hover:bg-zinc-200/80 active:bg-zinc-200 active:scale-[0.98] disabled:opacity-50 cursor-pointer"
+        className="inline-flex min-h-11 items-center gap-2 rounded-full bg-mh-accent px-5 text-[15px] font-bold text-white shadow-[0_2px_6px_rgba(191,55,24,0.25)] transition-colors duration-200 hover:bg-mh-accent-hover active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
         title="Export or print your resume"
         aria-expanded={isOpen}
         aria-haspopup="true"
       >
         {isExporting ? (
-          <Loader2 className="h-3.5 w-3.5 animate-spin text-zinc-700" />
+          <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
         ) : (
-          <Download className="h-3.5 w-3.5 text-zinc-700" />
+          <Download className="h-4 w-4" aria-hidden="true" />
         )}
         <span>{isExporting ? "Exporting…" : "Download"}</span>
         <ChevronDown
-          className={`h-3.5 w-3.5 text-zinc-600 transition-transform duration-150 ${
+          aria-hidden="true"
+          className={`h-4 w-4 transition-transform duration-150 ${
             isOpen ? "rotate-180" : ""
           }`}
         />
@@ -120,15 +121,15 @@ export function ExportDropdown({
 
       {/* Dropdown Menu */}
       {isOpen && (
-        <div className="absolute right-0 top-full mt-1.5 w-36 rounded-xl border border-zinc-200/90 bg-white shadow-lg overflow-hidden z-50 animate-in fade-in zoom-in-95 duration-100">
+        <div className="absolute right-0 top-full mt-1.5 w-44 rounded-[18px] border border-mh-line-soft bg-white p-1.5 shadow-mh-lift overflow-hidden z-50 animate-in fade-in zoom-in-95 duration-100">
           <div className="flex flex-col">
             {/* PDF Option */}
             <button
               type="button"
               onClick={handleDownloadPdf}
-              className="flex w-full items-center gap-2.5 px-3.5 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-50 hover:text-zinc-950 transition-colors text-left cursor-pointer border-b border-zinc-100 active:bg-zinc-100"
+              className="flex min-h-11 w-full items-center gap-2.5 rounded-xl px-3 text-sm font-semibold text-mh-ink hover:bg-mh-soft transition-colors text-left cursor-pointer"
             >
-              <FileText className="h-4 w-4 text-zinc-600 shrink-0" />
+              <FileText className="h-4 w-4 shrink-0 text-mh-accent" aria-hidden="true" />
               <span>PDF</span>
             </button>
 
@@ -136,9 +137,9 @@ export function ExportDropdown({
             <button
               type="button"
               onClick={handlePrint}
-              className="flex w-full items-center gap-2.5 px-3.5 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-50 hover:text-zinc-950 transition-colors text-left cursor-pointer active:bg-zinc-100"
+              className="flex min-h-11 w-full items-center gap-2.5 rounded-xl px-3 text-sm font-semibold text-mh-ink hover:bg-mh-soft transition-colors text-left cursor-pointer"
             >
-              <Printer className="h-4 w-4 text-zinc-600 shrink-0" />
+              <Printer className="h-4 w-4 shrink-0 text-mh-accent" aria-hidden="true" />
               <span>Print</span>
             </button>
           </div>

@@ -53,6 +53,22 @@
   outline-offset: 2px;
 }
 
+/*
+ * Resume editor chrome (header, form panel, preview toolbar).
+ * Deliberately does NOT set background, font-size or line-height so it never
+ * leaks into the resume paper, which is measured and exported to PDF.
+ */
+.mh-builder {
+  font-family: var(--font-body);
+  color: var(--color-mh-ink);
+}
+
+.mh-builder :focus-visible,
+.mh-builder:focus-visible {
+  outline: 3px solid var(--color-mh-ink);
+  outline-offset: 2px;
+}
+
 dialog.mh-dialog :focus-visible {
   outline: 3px solid var(--color-mh-ink);
   outline-offset: 2px;
@@ -62,6 +78,9 @@ dialog.mh-dialog :focus-visible {
   .mh-theme *,
   .mh-theme *::before,
   .mh-theme *::after,
+  .mh-builder *,
+  .mh-builder *::before,
+  .mh-builder *::after,
   dialog.mh-dialog,
   dialog.mh-dialog * {
     animation-duration: 0.01ms !important;

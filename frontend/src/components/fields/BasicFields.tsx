@@ -29,7 +29,7 @@ export function BasicFields({
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
       <div>
         <label className={labelClass}>
-          <User className="h-3.5 w-3.5 text-slate-400" />
+          <User className="h-3.5 w-3.5 text-mh-muted" />
           Full name
         </label>
         <input
@@ -40,7 +40,7 @@ export function BasicFields({
           placeholder="Jane Doe"
         />
         {showNameHint && (
-          <p className="mt-1 text-xs font-medium text-amber-600">
+          <p className="mt-1 text-xs font-medium text-mh-warn-ink">
             Add your name — it&apos;s what shows at the top of the resume.
           </p>
         )}
@@ -48,7 +48,7 @@ export function BasicFields({
 
       <div>
         <label className={labelClass}>
-          <Briefcase className="h-3.5 w-3.5 text-slate-400" />
+          <Briefcase className="h-3.5 w-3.5 text-mh-muted" />
           Job title
         </label>
         <input
@@ -61,7 +61,7 @@ export function BasicFields({
 
       <div>
         <label className={labelClass}>
-          <Mail className="h-3.5 w-3.5 text-slate-400" />
+          <Mail className="h-3.5 w-3.5 text-mh-muted" />
           Email address
         </label>
         <input
@@ -74,7 +74,7 @@ export function BasicFields({
 
       <div>
         <label className={labelClass}>
-          <Phone className="h-3.5 w-3.5 text-slate-400" />
+          <Phone className="h-3.5 w-3.5 text-mh-muted" />
           Phone number
         </label>
         <input
@@ -87,7 +87,7 @@ export function BasicFields({
 
       <div>
         <label className={labelClass}>
-          <MapPin className="h-3.5 w-3.5 text-slate-400" />
+          <MapPin className="h-3.5 w-3.5 text-mh-muted" />
           Location
         </label>
         <input
@@ -100,7 +100,7 @@ export function BasicFields({
 
       <div>
         <label className={labelClass}>
-          <Link2 className="h-3.5 w-3.5 text-slate-400" />
+          <Link2 className="h-3.5 w-3.5 text-mh-muted" />
           LinkedIn profile
         </label>
         <input
@@ -113,7 +113,7 @@ export function BasicFields({
 
       <div className="sm:col-span-2">
         <label className={labelClass}>
-          <Globe className="h-3.5 w-3.5 text-slate-400" />
+          <Globe className="h-3.5 w-3.5 text-mh-muted" />
           Website / Portfolio
         </label>
         <input
