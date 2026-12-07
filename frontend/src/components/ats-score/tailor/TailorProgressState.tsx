@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { CheckCircle2, Loader2, Sparkles } from "lucide-react";
+import { mhCardClass } from "@/components/ui/themeClasses";
 
 const STAGES = [
   { label: "Analyzing current ATS evaluation results", duration: 2500 },
@@ -30,57 +31,72 @@ export function TailorProgressState() {
   }, []);
 
   return (
-    <div className="rounded-3xl border border-slate-200/80 bg-white p-8 sm:p-12 shadow-md text-center max-w-xl mx-auto space-y-8 animate-in fade-in duration-300">
-      {/* Icon with subtle pulse animation */}
-      <div className="mx-auto flex h-20 w-20 items-center justify-center rounded-3xl bg-gradient-to-tr from-indigo-600 via-indigo-500 to-purple-600 text-white shadow-md relative">
-        <Sparkles className="h-10 w-10 animate-pulse" />
-        <div className="absolute inset-0 rounded-3xl bg-indigo-400 blur-lg opacity-40 -z-10 animate-pulse" />
+    <div
+      className={`${mhCardClass} mx-auto max-w-xl space-y-6 p-6 text-center sm:p-10`}
+      role="status"
+      aria-live="polite"
+    >
+      <div className="relative mx-auto flex h-20 w-20 items-center justify-center">
+        <span className="absolute inset-0 animate-ping rounded-full bg-mh-accent-tint" />
+        <span className="relative flex h-16 w-16 items-center justify-center rounded-full bg-mh-accent text-white">
+          <Sparkles className="h-8 w-8" aria-hidden="true" />
+        </span>
       </div>
 
       <div>
-        <h3 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
-          Tailoring Resume for Job Description
-        </h3>
-        <p className="mt-1 text-xs sm:text-sm text-slate-500 max-w-md mx-auto">
-          Our AI agent is enhancing alignment, refining bullet points, and checking ATS compatibility while preserving 100% of your factual history.
+        <h2 className="font-display text-2xl font-semibold text-mh-ink">
+          Tailoring your resume
+        </h2>
+        <p className="mx-auto mt-2 max-w-md text-mh-muted">
+          Our AI is improving keyword match, refining bullet points, and
+          checking ATS fit. Your facts stay true.
         </p>
       </div>
 
-      {/* Progress Stages Checklist */}
-      <div className="space-y-3 text-left max-w-md mx-auto rounded-2xl border border-slate-100 bg-slate-50/70 p-4">
+      <ol className="mx-auto max-w-md space-y-3 rounded-2xl bg-mh-soft p-4 text-left">
         {STAGES.map((stage, idx) => {
           const isDone = idx < currentStage;
           const isCurrent = idx === currentStage;
 
           return (
-            <div
-              key={idx}
+            <li
+              key={stage.label}
+              aria-current={isCurrent ? "step" : undefined}
               className={`flex items-center gap-3 transition-opacity duration-300 ${
-                isDone || isCurrent ? "opacity-100" : "opacity-40"
+                isDone || isCurrent ? "opacity-100" : "opacity-60"
               }`}
             >
               {isDone ? (
-                <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+                <CheckCircle2
+                  className="h-5 w-5 shrink-0 text-mh-good"
+                  aria-hidden="true"
+                />
               ) : isCurrent ? (
-                <Loader2 className="h-4 w-4 text-indigo-600 animate-spin shrink-0" />
+                <Loader2
+                  className="h-5 w-5 shrink-0 animate-spin text-mh-accent"
+                  aria-hidden="true"
+                />
               ) : (
-                <div className="h-4 w-4 rounded-full border border-slate-300 shrink-0" />
+                <span
+                  className="h-5 w-5 shrink-0 rounded-full border-2 border-mh-field"
+                  aria-hidden="true"
+                />
               )}
               <span
-                className={`text-xs ${
+                className={`text-[15px] ${
                   isCurrent
-                    ? "font-bold text-slate-900"
+                    ? "font-bold text-mh-ink"
                     : isDone
-                    ? "text-slate-600 font-medium"
-                    : "text-slate-400"
+                      ? "font-medium text-mh-ink"
+                      : "text-mh-muted"
                 }`}
               >
                 {stage.label}
               </span>
-            </div>
+            </li>
           );
         })}
-      </div>
+      </ol>
     </div>
   );
 }

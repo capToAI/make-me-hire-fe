@@ -12,17 +12,12 @@ interface ResumeDropdownProps {
   onSelectResume: (resume: ResumeListItem) => void;
 }
 
+/** Both pages list base resumes only, so only tailored copies get a badge. */
 function TypeBadge({ resume }: { resume: ResumeListItem }) {
-  const isTailored = isTailoredResume(resume);
+  if (!isTailoredResume(resume)) return null;
   return (
-    <span
-      className={`inline-flex shrink-0 items-center rounded-full px-2.5 py-0.5 text-[13px] font-bold ${
-        isTailored
-          ? "bg-mh-accent-tint text-mh-accent-ink"
-          : "bg-mh-soft text-mh-muted"
-      }`}
-    >
-      {isTailored ? "Tailored" : "Base"}
+    <span className="inline-flex shrink-0 items-center rounded-full bg-mh-accent-tint px-2.5 py-0.5 text-[13px] font-bold text-mh-accent-ink">
+      Tailored
     </span>
   );
 }

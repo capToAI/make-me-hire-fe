@@ -7,8 +7,18 @@ import {
   mhPrimaryButtonClass,
 } from "@/components/ui/themeClasses";
 
-export function AtsSignInPrompt() {
-  const onClickSignIn = () => signIn("google", { callbackUrl: "/ats-score" });
+interface AtsSignInPromptProps {
+  title?: string;
+  description?: string;
+  callbackUrl?: string;
+}
+
+export function AtsSignInPrompt({
+  title = "Check your ATS score",
+  description = "Sign in with your Google account to pick a resume, paste a job description, and see how it scores and which keywords it is missing.",
+  callbackUrl = "/ats-score",
+}: AtsSignInPromptProps) {
+  const onClickSignIn = () => signIn("google", { callbackUrl });
 
   return (
     <div
@@ -18,12 +28,9 @@ export function AtsSignInPrompt() {
         <FileCheck2 className="h-7 w-7" aria-hidden="true" />
       </div>
       <h1 className="font-display text-3xl font-bold tracking-[-0.02em] text-mh-ink">
-        Check your ATS score
+        {title}
       </h1>
-      <p className="mt-2 leading-relaxed text-mh-muted">
-        Sign in with your Google account to pick a resume, paste a job
-        description, and see how it scores and which keywords it is missing.
-      </p>
+      <p className="mt-2 leading-relaxed text-mh-muted">{description}</p>
       <div className="mt-6">
         <button
           type="button"

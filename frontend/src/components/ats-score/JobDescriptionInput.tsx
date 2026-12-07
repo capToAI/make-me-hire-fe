@@ -126,7 +126,7 @@ export function JobDescriptionInput({
       >
         <span className={isTooShort && value ? "font-semibold text-mh-accent-ink" : "text-mh-muted"}>
           {isTooShort && value
-            ? `Add at least ${MIN_LENGTH} characters to check your score.`
+            ? `Add at least ${MIN_LENGTH} characters to continue.`
             : "Paste the complete posting. Exact keywords matter for ATS matching."}
         </span>
         <span className="font-mono text-mh-muted">
