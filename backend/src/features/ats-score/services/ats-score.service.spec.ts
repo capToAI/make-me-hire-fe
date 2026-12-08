@@ -11,11 +11,19 @@ import { AtsCheckAgent } from '../agent/ats-check.agent';
 import { ResumeTailorAgent } from '../agent/resume-tailor.agent';
 import { AtsAnalyzerTool } from '../agent/tools/ats-analyzer.tool';
 import { ResumeTailorTool } from '../agent/tools/resume-tailor.tool';
+import { JdParserAgent } from '../agent/jd-parser.agent';
+import { LlmService } from '../../../shared/ai/llm.service';
+import { AiUnavailableException } from '../../../shared/ai/ai-unavailable.exception';
 import { AtsScoreService } from './ats-score.service';
+import { ScoreCalculatorService } from './score-calculator.service';
 
 describe('AtsScoreService', () => {
   let service: AtsScoreService;
   let analyzerTool: AtsAnalyzerTool;
+  let llmService: LlmService;
+  let resumeTailorAgent: ResumeTailorAgent;
+  const originalApiKey = process.env.OPENAI_API_KEY;
+  const originalFallback = process.env.AI_ALLOW_HEURISTIC_FALLBACK;
   let mockResumeRepo: Partial<Record<keyof Repository<Resume>, jest.Mock>>;
   let mockAtsEvaluationRepo: Partial<Record<keyof Repository<AtsEvaluation>, jest.Mock>>;
 
@@ -68,7 +76,26 @@ describe('AtsScoreService', () => {
     ats_evaluation_id: null,
   };
 
+  /** Assigning undefined to process.env stores the string "undefined", so delete instead. */
+  function restoreEnv(key: string, value: string | undefined) {
+    if (value === undefined) {
+      delete process.env[key];
+    } else {
+      process.env[key] = value;
+    }
+  }
+
+  afterEach(() => {
+    restoreEnv('OPENAI_API_KEY', originalApiKey);
+    restoreEnv('AI_ALLOW_HEURISTIC_FALLBACK', originalFallback);
+    jest.restoreAllMocks();
+  });
+
   beforeEach(async () => {
+    // Default: no API key, so the heuristic engine runs and no real AI call is made.
+    delete process.env.OPENAI_API_KEY;
+    delete process.env.AI_ALLOW_HEURISTIC_FALLBACK;
+
     mockResumeRepo = {
       findOne: jest.fn().mockImplementation(async ({ where }: any) => {
         if (where.id === 'resume-uuid-1') {
@@ -101,6 +128,9 @@ describe('AtsScoreService', () => {
         AtsAnalyzerTool,
         ResumeTailorAgent,
         ResumeTailorTool,
+        JdParserAgent,
+        LlmService,
+        ScoreCalculatorService,
         {
           provide: getRepositoryToken(Resume),
           useValue: mockResumeRepo,
@@ -114,6 +144,8 @@ describe('AtsScoreService', () => {
 
     service = module.get<AtsScoreService>(AtsScoreService);
     analyzerTool = module.get<AtsAnalyzerTool>(AtsAnalyzerTool);
+    llmService = module.get<LlmService>(LlmService);
+    resumeTailorAgent = module.get<ResumeTailorAgent>(ResumeTailorAgent);
   });
 
   it('should be defined', () => {
@@ -157,6 +189,145 @@ describe('AtsScoreService', () => {
     });
   });
 
+  describe('checkAtsScore with the AI engine (LLM mocked)', () => {
+    const JD =
+      'Senior Software Engineer. You must have strong TypeScript skills. Experience with NestJS is required. AWS experience is a plus.';
+
+    function mockLlm(isJobDescription = true) {
+      process.env.OPENAI_API_KEY = 'test-key';
+      return jest.spyOn(llmService, 'invokeStructured').mockImplementation(async (task: string) => {
+        const base = { latencyMs: 1, model: 'test-model', promptVersion: 'test', usage: null };
+        if (task === 'jd_parser') {
+          return {
+            ...base,
+            data: {
+              isJobDescription,
+              roleTitle: 'Senior Software Engineer',
+              seniority: 'senior',
+              minYearsExperience: null,
+              companyName: null,
+              requirements: isJobDescription
+                ? [
+                    { name: 'TypeScript', category: 'hard_skill', importance: 'must_have', evidenceQuote: 'You must have strong TypeScript skills', aliases: [] },
+                    { name: 'NestJS', category: 'tool', importance: 'must_have', evidenceQuote: 'Experience with NestJS is required', aliases: [] },
+                    { name: 'AWS', category: 'tool', importance: 'nice_to_have', evidenceQuote: 'AWS experience is a plus', aliases: ['Amazon Web Services'] },
+                  ]
+                : [],
+            },
+          } as any;
+        }
+        return {
+          ...base,
+          data: {
+            // The AI wrongly misses NestJS; the code skill match must fix it.
+            results: [
+              { requirementId: 'R1', status: 'met', evidence: [{ lineId: 'SK1', quote: 'TypeScript' }], note: 'Listed.' },
+              { requirementId: 'R2', status: 'not_met', evidence: [], note: 'Not found.' },
+              { requirementId: 'R3', status: 'not_met', evidence: [], note: 'Not found.' },
+            ],
+            seniorityFit: 'match',
+            seniorityReason: 'Same title.',
+            summary: 'Good fit. The biggest gap is R3.',
+            strengths: [{ requirementIds: ['R1'], text: 'You list TypeScript.' }],
+            improvements: [{ requirementIds: ['R3'], text: 'R3 is missing.' }],
+            recommendations: [{ requirementIds: ['R3'], text: 'If you have used AWS, add it to Skills.' }],
+          },
+        } as any;
+      });
+    }
+
+    it('scores with requirements, saves the new columns and returns requirement details', async () => {
+      const spy = mockLlm();
+
+      const result = await service.checkAtsScore(mockUser, { resumeId: 'resume-uuid-1', jobDescription: JD });
+
+      expect(spy).toHaveBeenCalledTimes(2);
+      expect(result.engine).toBe('ai');
+      expect(result.score).toBeGreaterThan(0);
+      expect(result.rank).toBe(analyzerTool.getRankFromScore(result.score));
+      expect(result.matchedSkills).toEqual(expect.arrayContaining(['TypeScript', 'NestJS']));
+      expect(result.missingSkills).toEqual(['AWS']);
+      expect(result.requirements?.map((r) => [r.id, r.status])).toEqual([
+        ['R1', 'met'],
+        ['R2', 'met'],
+        ['R3', 'not_met'],
+      ]);
+      expect(result.scoreBreakdown?.pillarList.length).toBeGreaterThan(0);
+      // Requirement ids never leak into user-facing text.
+      expect(result.summary).not.toMatch(/\bR\d+\b/);
+
+      expect(mockAtsEvaluationRepo.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          engine: 'ai',
+          jdHash: expect.any(String),
+          scoringVersion: '2',
+          jobRequirements: expect.objectContaining({ roleTitle: 'Senior Software Engineer' }),
+        }),
+      );
+    });
+
+    it('rejects text that is not a job description with 400', async () => {
+      mockLlm(false);
+
+      await expect(
+        service.checkAtsScore(mockUser, {
+          resumeId: 'resume-uuid-1',
+          jobDescription: 'Mix two cups of flour with one egg and bake for twenty minutes at 180 degrees.',
+        }),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('returns 503 when the AI fails and fallback is not allowed', async () => {
+      process.env.OPENAI_API_KEY = 'test-key';
+      jest.spyOn(llmService, 'invokeStructured').mockRejectedValue(new AiUnavailableException());
+
+      await expect(
+        service.checkAtsScore(mockUser, {
+          resumeId: 'resume-uuid-1',
+          jobDescription: 'Backend Developer role. Requires Go and Kubernetes experience for our platform team.',
+        }),
+      ).rejects.toThrow(AiUnavailableException);
+      expect(mockAtsEvaluationRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('tailorResume scores both versions with the AI engine and returns requirement details', async () => {
+      const spy = mockLlm();
+      // The tailor agent (rewritten in Phase 4) is stubbed: it returns the resume unchanged.
+      jest.spyOn(resumeTailorAgent, 'tailorResume').mockResolvedValue({
+        tailoredResumeData: JSON.parse(JSON.stringify(mockResume.data)),
+        changes: { summary: [], experience: [], projects: [], keywords: [], skills: [] },
+        suggestedSkills: [],
+        warnings: [],
+      });
+
+      const result = await service.tailorResume(mockUser, { resumeId: 'resume-uuid-1', jobDescription: JD });
+
+      // 2 calls for the original (parse + assess), then 1 assess for the tailored resume (parse is cached).
+      expect(spy).toHaveBeenCalledTimes(3);
+      expect(result.engine).toBe('ai');
+      expect(result.scoreDifference).toBe(result.tailoredScore - result.originalScore);
+      expect(result.scoreDifference).toBe(0);
+      expect(result.requirements?.length).toBe(3);
+      expect(result.scoreBreakdown?.total).toBe(result.tailoredScore);
+      const warningList = result.warnings ?? [];
+      expect(new Set(warningList).size).toBe(warningList.length);
+    });
+
+    it('uses the heuristic when the AI fails and fallback is allowed', async () => {
+      process.env.OPENAI_API_KEY = 'test-key';
+      process.env.AI_ALLOW_HEURISTIC_FALLBACK = 'true';
+      jest.spyOn(llmService, 'invokeStructured').mockRejectedValue(new AiUnavailableException());
+
+      const result = await service.checkAtsScore(mockUser, {
+        resumeId: 'resume-uuid-1',
+        jobDescription: 'Frontend Developer role. Requires Vue and Tailwind experience for our product team.',
+      });
+
+      expect(result.engine).toBe('heuristic');
+      expect(result.warnings?.length).toBeGreaterThan(0);
+    });
+  });
+
   describe('tailorResume', () => {
     it('should throw NotFoundException if resume does not exist', async () => {
       await expect(
@@ -195,9 +366,6 @@ describe('AtsScoreService', () => {
     });
 
     it('reports which engine scored the resume and warns when it was the heuristic', async () => {
-      const originalKey = process.env.OPENAI_API_KEY;
-      delete process.env.OPENAI_API_KEY;
-
       const result = await service.tailorResume(mockUser, {
         resumeId: 'resume-uuid-1',
         jobDescription:
@@ -206,8 +374,6 @@ describe('AtsScoreService', () => {
 
       expect(result.engine).toBe('heuristic');
       expect(result.warnings?.some((w) => w.includes('basic keyword checker'))).toBe(true);
-
-      process.env.OPENAI_API_KEY = originalKey;
     });
 
     it('rejects an atsEvaluationId that belongs to another user', async () => {

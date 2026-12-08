@@ -9,19 +9,46 @@ import { InjectRepository } from '@nestjs/typeorm';
 
 import { Repository } from 'typeorm';
 
+import { AiUnavailableException } from '../../../shared/ai/ai-unavailable.exception';
+import { LlmService } from '../../../shared/ai/llm.service';
 import { User } from '../../users/entities/user.entity';
 import { Resume } from '../../resumes/entities/resume.entity';
 import { AtsEvaluation } from '../entities/ats-evaluation.entity';
 import { AtsAnalyzerTool } from '../agent/tools/ats-analyzer.tool';
-import { AtsCheckAgent } from '../agent/ats-check.agent';
+import { AtsAnalysisData, AtsCheckAgent } from '../agent/ats-check.agent';
+import { JdParserAgent } from '../agent/jd-parser.agent';
 import { ResumeTailorAgent } from '../agent/resume-tailor.agent';
-import { AtsScoreResponseDto } from '../models/ats-score-response.dto';
+import { AtsRequirementView, AtsScoreResponseDto } from '../models/ats-score-response.dto';
 import { CheckAtsScoreDto } from '../models/check-ats-score.dto';
+import {
+  JobRequirements,
+  RequirementResult,
+  ScoreBreakdown,
+} from '../models/job-requirements.interface';
 import {
   ApplyTailoredResumeDto,
   TailorResumeDto,
   TailoredResumeResponseDto,
 } from '../models/resume-tailor.dto';
+import { computeExperienceFacts } from '../utils/experience-calculator';
+import { serializeResume } from '../utils/resume-serializer';
+import { ScoreCalculatorService } from './score-calculator.service';
+
+/**
+ * Full result of scoring one resume against one job description.
+ * The AI engine fills the requirement fields; the heuristic engine leaves them null.
+ */
+export interface ResumeEvaluation extends AtsAnalysisData {
+  jobRequirements: JobRequirements | null;
+  promptVersion: string | null;
+  requirementResults: RequirementResult[] | null;
+  scoreBreakdown: ScoreBreakdown | null;
+  scoringVersion: string;
+  warnings: string[];
+}
+
+const HEURISTIC_WARNING =
+  'The AI scorer was not available, so this score comes from the basic keyword checker and may be less accurate.';
 
 /**
  * Service orchestrating ATS resume compatibility evaluations,
@@ -42,7 +69,141 @@ export class AtsScoreService {
     private readonly atsCheckAgent: AtsCheckAgent,
     private readonly resumeTailorAgent: ResumeTailorAgent,
     private readonly analyzerTool: AtsAnalyzerTool,
+    private readonly jdParserAgent: JdParserAgent,
+    private readonly llmService: LlmService,
+    private readonly scoreCalculator: ScoreCalculatorService,
   ) {}
+
+  /**
+   * Scores one resume against one job description.
+   *
+   * AI engine: JD parser -> resume serializer + experience facts (code) -> assessor
+   * (AI, evidence verified in code) -> score calculator (code).
+   * Heuristic engine: used when no API key is set, or when the AI fails and
+   * AI_ALLOW_HEURISTIC_FALLBACK=true. Otherwise an AI failure becomes a 503.
+   *
+   * @throws BadRequestException when the text is not a job description.
+   * @throws AiUnavailableException when the AI fails and fallback is not allowed.
+   */
+  async evaluateResume(
+    resumeData: Record<string, any>,
+    jobDescription: string,
+    metadata: { name?: string; position?: string },
+  ): Promise<ResumeEvaluation> {
+    if (!this.llmService.isAvailable()) {
+      return this.evaluateWithHeuristic(resumeData, jobDescription, metadata);
+    }
+
+    try {
+      const jobRequirements = await this.jdParserAgent.parse(jobDescription);
+      return await this.evaluateAgainstRequirements(resumeData, jobRequirements);
+    } catch (error) {
+      if (error instanceof AiUnavailableException && this.llmService.isHeuristicFallbackAllowed()) {
+        this.logger.warn('AI evaluation failed; using the heuristic engine (fallback allowed).');
+        return this.evaluateWithHeuristic(resumeData, jobDescription, metadata);
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * AI engine: judges the resume against already-parsed requirements and computes the
+   * score in code.
+   */
+  async evaluateAgainstRequirements(
+    resumeData: Record<string, any>,
+    jobRequirements: JobRequirements,
+  ): Promise<ResumeEvaluation> {
+    const serialized = serializeResume(resumeData);
+    const facts = computeExperienceFacts(serialized.experienceEntryList);
+    const assessment = await this.atsCheckAgent.assessRequirements(
+      jobRequirements,
+      serialized,
+      facts,
+    );
+    const scoreResult = this.scoreCalculator.calculate({
+      facts,
+      jobRequirements,
+      resultList: assessment.resultList,
+      seniorityFit: assessment.seniorityFit,
+      serialized,
+    });
+
+    const warnings: string[] = [];
+    if (jobRequirements.isTruncated) {
+      warnings.push(
+        'Your job description was very long, so only its first part was used for this check.',
+      );
+    }
+
+    return {
+      engine: 'ai',
+      improvements: assessment.improvementList,
+      jobRequirements,
+      matchedKeywords: scoreResult.matchedKeywords,
+      matchedSkills: scoreResult.matchedSkills,
+      missingKeywords: scoreResult.missingKeywords,
+      missingSkills: scoreResult.missingSkills,
+      promptVersion: `${jobRequirements.promptVersion}+${assessment.promptVersion}`,
+      rank: scoreResult.rank,
+      recommendations: assessment.recommendationList,
+      requirementResults: assessment.resultList,
+      score: scoreResult.score,
+      scoreBreakdown: scoreResult.breakdown,
+      scoringVersion: scoreResult.breakdown.scoringVersion,
+      strengths: assessment.strengthList,
+      summary: assessment.summary,
+      warnings,
+    };
+  }
+
+  /**
+   * Heuristic engine: the rule-based keyword checker. No requirement details.
+   */
+  evaluateWithHeuristic(
+    resumeData: Record<string, any>,
+    jobDescription: string,
+    metadata: { name?: string; position?: string },
+  ): ResumeEvaluation {
+    const analysis = this.atsCheckAgent.analyzeWithHeuristic(
+      this.convertResumeToStructuredText(resumeData),
+      jobDescription,
+      metadata,
+      this.extractExplicitCandidateSkills(resumeData),
+    );
+    return {
+      ...analysis,
+      jobRequirements: null,
+      promptVersion: null,
+      requirementResults: null,
+      scoreBreakdown: null,
+      scoringVersion: 'heuristic',
+      warnings: [HEURISTIC_WARNING],
+    };
+  }
+
+  /**
+   * Requirement list as shown to the user: name, status and the proving resume text.
+   */
+  buildRequirementViews(evaluation: ResumeEvaluation): AtsRequirementView[] | undefined {
+    if (!evaluation.jobRequirements || !evaluation.requirementResults) {
+      return undefined;
+    }
+    const resultById = new Map(evaluation.requirementResults.map((r) => [r.requirementId, r]));
+    return evaluation.jobRequirements.requirementList.map((requirement) => {
+      const result = resultById.get(requirement.id);
+      return {
+        category: requirement.category,
+        evidence: result?.evidenceList ?? [],
+        id: requirement.id,
+        importance: requirement.importance,
+        jobQuote: requirement.evidenceQuote,
+        name: requirement.name,
+        note: result?.note ?? '',
+        status: result?.status ?? 'not_met',
+      };
+    });
+  }
 
   /**
    * Serializes raw resume JSON state into a human-readable, structured textual format
@@ -278,32 +439,22 @@ export class AtsScoreService {
       throw new ForbiddenException('You do not have permission to analyze this resume');
     }
 
-    const structuredResumeText = this.convertResumeToStructuredText(resume.data);
-    const explicitSkills = this.extractExplicitCandidateSkills(resume.data);
-
-    if (!structuredResumeText.trim()) {
-      this.logger.warn(`Resume ${dto.resumeId} has empty content`);
-    }
-
     this.logger.log(
-      `Starting ATS analysis for resume "${resume.name}" (${resume.id}) by User ID: ${user.id}`,
+      `Starting ATS analysis for resume ${resume.id} by User ID: ${user.id}`,
     );
 
-    const analysis = await this.atsCheckAgent.analyzeResume(
-      structuredResumeText,
-      dto.jobDescription,
-      {
-        name: resume.name,
-        position: resume.position,
-      },
-      explicitSkills,
-    );
+    const analysis = await this.evaluateResume(resume.data, dto.jobDescription, {
+      name: resume.name,
+      position: resume.position,
+    });
 
-    // Persist ATS evaluation to history
+    // Persist ATS evaluation to history, with everything needed to reuse it later as
+    // the tailoring baseline (requirements, results, versions, JD hash).
+    const jobTitle = (analysis.jobRequirements?.roleTitle || resume.position || 'Target Role').slice(0, 255);
     const evaluation = this.atsEvaluationRepository.create({
       userId: user.id,
       resumeId: resume.id,
-      jobTitle: resume.position || 'Target Role',
+      jobTitle,
       jobDescription: dto.jobDescription,
       score: analysis.score,
       rank: analysis.rank,
@@ -315,6 +466,13 @@ export class AtsScoreService {
       strengths: analysis.strengths || [],
       improvements: analysis.improvements || [],
       recommendations: analysis.recommendations || [],
+      engine: analysis.engine,
+      jdHash: analysis.jobRequirements?.jdHash ?? null,
+      jobRequirements: (analysis.jobRequirements as unknown as Record<string, any>) ?? null,
+      promptVersion: analysis.promptVersion,
+      requirementResults: (analysis.requirementResults as unknown as Record<string, any>[]) ?? null,
+      scoreBreakdown: (analysis.scoreBreakdown as unknown as Record<string, any>) ?? null,
+      scoringVersion: analysis.scoringVersion,
     });
 
     const savedEvaluation = await this.atsEvaluationRepository.save(evaluation);
@@ -333,6 +491,9 @@ export class AtsScoreService {
       improvements: analysis.improvements,
       recommendations: analysis.recommendations,
       engine: analysis.engine,
+      requirements: this.buildRequirementViews(analysis),
+      scoreBreakdown: analysis.scoreBreakdown ?? undefined,
+      warnings: analysis.warnings,
       resumeId: resume.id,
       resumeName: resume.name,
       position: resume.position,
@@ -387,18 +548,12 @@ export class AtsScoreService {
       `Starting resume tailoring for "${resume.name}" (${resume.id}) by User ID: ${user.id}`,
     );
 
-    // 1. Calculate baseline ATS score of original resume against the job description
-    const originalResumeText = this.convertResumeToStructuredText(resume.data);
-    const originalExplicitSkills = this.extractExplicitCandidateSkills(resume.data);
-    let originalAnalysis = await this.atsCheckAgent.analyzeResume(
-      originalResumeText,
-      dto.jobDescription,
-      {
-        name: resume.name,
-        position: resume.position,
-      },
-      originalExplicitSkills,
-    );
+    // 1. Baseline: score the original resume. The parsed JD is cached, so the tailored
+    // resume below is scored against exactly the same requirement list.
+    let originalAnalysis = await this.evaluateResume(resume.data, dto.jobDescription, {
+      name: resume.name,
+      position: resume.position,
+    });
 
     // 2. Invoke Resume Tailoring Agent with full matched and missing context
     const allMatchedForTailoring = Array.from(
@@ -428,14 +583,6 @@ export class AtsScoreService {
     );
 
     // 3. Score the tailored resume against the SAME job description
-    const tailoredResumeText = this.convertResumeToStructuredText(
-      tailoredAgentResult.tailoredResumeData,
-    );
-    const tailoredExplicitSkills = this.extractExplicitCandidateSkills(
-      tailoredAgentResult.tailoredResumeData,
-    );
-
-    // Extract tailored position from basic section if updated to secure title bonus
     let tailoredPosition = resume.position;
     const basicSection = Object.values(
       tailoredAgentResult.tailoredResumeData?.sections || {},
@@ -444,41 +591,29 @@ export class AtsScoreService {
       tailoredPosition = (basicSection as any).data.jobTitle;
     }
 
-    let tailoredAnalysis = await this.atsCheckAgent.analyzeResume(
-      tailoredResumeText,
+    let tailoredAnalysis = await this.evaluateResume(
+      tailoredAgentResult.tailoredResumeData,
       dto.jobDescription,
-      {
-        name: resume.name,
-        position: tailoredPosition,
-      },
-      tailoredExplicitSkills,
+      { name: resume.name, position: tailoredPosition },
     );
 
     // Scores from different engines (AI vs heuristic) cannot be compared. If one of the
-    // two AI calls fell back, score BOTH resumes with the heuristic so the difference is real.
-    const warnings: string[] = [];
+    // two evaluations fell back, score BOTH resumes with the heuristic so the difference is real.
     if (originalAnalysis.engine !== tailoredAnalysis.engine) {
       this.logger.warn(
         `Score engines differ for resume ${resume.id} (original: ${originalAnalysis.engine}, tailored: ${tailoredAnalysis.engine}). Re-scoring both with the heuristic engine.`,
       );
-      originalAnalysis = this.atsCheckAgent.analyzeWithHeuristic(
-        originalResumeText,
-        dto.jobDescription,
-        { name: resume.name, position: resume.position },
-        originalExplicitSkills,
-      );
-      tailoredAnalysis = this.atsCheckAgent.analyzeWithHeuristic(
-        tailoredResumeText,
+      originalAnalysis = this.evaluateWithHeuristic(resume.data, dto.jobDescription, {
+        name: resume.name,
+        position: resume.position,
+      });
+      tailoredAnalysis = this.evaluateWithHeuristic(
+        tailoredAgentResult.tailoredResumeData,
         dto.jobDescription,
         { name: resume.name, position: tailoredPosition },
-        tailoredExplicitSkills,
       );
     }
-    if (tailoredAnalysis.engine === 'heuristic') {
-      warnings.push(
-        'The AI scorer was not available, so these scores come from the basic keyword checker and may be less accurate.',
-      );
-    }
+    const warnings: string[] = [...tailoredAnalysis.warnings];
 
     // Report the real score of the tailored resume. It can be lower than or equal to the
     // original score; hiding that would mislead the user.
@@ -566,7 +701,9 @@ export class AtsScoreService {
       matchedSkills: tailoredAnalysis.matchedSkills || [],
       missingSkills: tailoredAnalysis.missingSkills || [],
       engine: tailoredAnalysis.engine,
-      warnings,
+      warnings: Array.from(new Set(warnings)),
+      requirements: this.buildRequirementViews(tailoredAnalysis),
+      scoreBreakdown: tailoredAnalysis.scoreBreakdown ?? undefined,
       resumeId: resume.id,
       tailoredResumeId: savedTailoredResume.id,
       atsEvaluationId:

@@ -1,5 +1,29 @@
 import { ApiProperty } from '@nestjs/swagger';
 
+import {
+  RequirementCategory,
+  RequirementEvidence,
+  RequirementImportance,
+  RequirementStatus,
+  ScoreBreakdown,
+} from './job-requirements.interface';
+
+/**
+ * One job requirement as shown to the user: what the job asks for, whether the
+ * resume shows it, and the exact resume text that proves it.
+ */
+export interface AtsRequirementView {
+  category: RequirementCategory;
+  evidence: RequirementEvidence[];
+  id: string;
+  importance: RequirementImportance;
+  /** Exact text from the job description. */
+  jobQuote: string;
+  name: string;
+  note: string;
+  status: RequirementStatus;
+}
+
 /**
  * Standard match classification levels derived from ATS compatibility scores.
  */
@@ -119,6 +143,27 @@ export class AtsScoreResponseDto {
     required: false,
   })
   engine?: 'ai' | 'heuristic';
+
+  @ApiProperty({
+    description:
+      'Each job requirement with its status and the resume text that proves it (AI engine only)',
+    required: false,
+    type: 'array',
+  })
+  requirements?: AtsRequirementView[];
+
+  @ApiProperty({
+    description: 'How the score was built: points per pillar and any caps (AI engine only)',
+    required: false,
+  })
+  scoreBreakdown?: ScoreBreakdown;
+
+  @ApiProperty({
+    description: 'Plain-language notes for the user, e.g. the job description was cut short',
+    required: false,
+    type: [String],
+  })
+  warnings?: string[];
 
   @ApiProperty({
     description: 'UUID of the analyzed resume',

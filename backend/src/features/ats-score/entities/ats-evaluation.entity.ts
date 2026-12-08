@@ -63,6 +63,37 @@ export class AtsEvaluation {
   @Column({ type: 'jsonb', default: () => "'[]'" })
   recommendations!: string[];
 
+  // --- Requirement-based scoring (scoring_version 2+). All nullable: rows created by
+  // the old scorer have NULL here and must never be reused as a tailoring baseline. ---
+
+  /** sha256 of the normalised job description (see prepareJobDescription). */
+  @Column({ name: 'jd_hash', type: 'varchar', length: 64, nullable: true })
+  jdHash!: string | null;
+
+  /** Parsed and verified job requirements (JobRequirements). */
+  @Column({ name: 'job_requirements', type: 'jsonb', nullable: true })
+  jobRequirements!: Record<string, any> | null;
+
+  /** Per-requirement status + evidence (RequirementResult[]). */
+  @Column({ name: 'requirement_results', type: 'jsonb', nullable: true })
+  requirementResults!: Record<string, any>[] | null;
+
+  /** Pillar points and caps (ScoreBreakdown). */
+  @Column({ name: 'score_breakdown', type: 'jsonb', nullable: true })
+  scoreBreakdown!: Record<string, any> | null;
+
+  /** 'ai' or 'heuristic'. */
+  @Column({ type: 'varchar', length: 20, nullable: true })
+  engine!: string | null;
+
+  /** Prompt versions used, e.g. "jd-parser@1.0.0+ats-assess@2.0.0". */
+  @Column({ name: 'prompt_version', type: 'varchar', length: 50, nullable: true })
+  promptVersion!: string | null;
+
+  /** Score formula version ("2"), or "heuristic". NULL = old scorer. */
+  @Column({ name: 'scoring_version', type: 'varchar', length: 20, nullable: true })
+  scoringVersion!: string | null;
+
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz', default: () => 'CURRENT_TIMESTAMP' })
   createdAt!: Date;
 

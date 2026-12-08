@@ -7,7 +7,8 @@ import {
   IsUUID,
   MinLength,
 } from 'class-validator';
-import { AtsMatchRank } from './ats-score-response.dto';
+import { AtsMatchRank, AtsRequirementView } from './ats-score-response.dto';
+import { ScoreBreakdown } from './job-requirements.interface';
 
 /**
  * Payload requesting AI tailoring of an existing resume against a job description.
@@ -171,6 +172,17 @@ export class TailoredResumeResponseDto {
     type: [String],
   })
   warnings?: string[];
+
+  @ApiPropertyOptional({
+    description: 'Job requirements with their status in the TAILORED resume (AI engine only)',
+    type: 'array',
+  })
+  requirements?: AtsRequirementView[];
+
+  @ApiPropertyOptional({
+    description: 'How the tailored score was built: points per pillar and caps (AI engine only)',
+  })
+  scoreBreakdown?: ScoreBreakdown;
 
   @ApiProperty({ description: 'Target resume UUID' })
   resumeId!: string;

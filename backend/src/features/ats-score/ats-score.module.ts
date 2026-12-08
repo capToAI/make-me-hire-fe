@@ -6,6 +6,8 @@ import { AuthModule } from '../../shared/auth/auth.module';
 import { Resume } from '../resumes/entities/resume.entity';
 import { AtsEvaluation } from './entities/ats-evaluation.entity';
 import { AtsCheckAgent } from './agent/ats-check.agent';
+import { JdParserAgent } from './agent/jd-parser.agent';
+import { ScoreCalculatorService } from './services/score-calculator.service';
 import { ResumeTailorAgent } from './agent/resume-tailor.agent';
 import { AtsAnalyzerTool } from './agent/tools/ats-analyzer.tool';
 import { ResumeTailorTool } from './agent/tools/resume-tailor.tool';
@@ -23,7 +25,9 @@ import { AtsScoreService } from './services/ats-score.service';
     AtsAnalyzerTool,
     ResumeTailorTool,
     AtsCheckAgent,
+    JdParserAgent,
     ResumeTailorAgent,
+    ScoreCalculatorService,
     AtsScoreService,
   ],
   exports: [AtsScoreService],
