@@ -117,6 +117,27 @@ describe('LlmService', () => {
       expect(mockChatOpenAI.mock.calls[1][0]).toMatchObject({ temperature: 0 });
     });
 
+    it('keeps usage totals per task, including failures', async () => {
+      mockInvoke
+        .mockResolvedValueOnce({
+          parsed: { answer: 'ok', note: null },
+          raw: { usage_metadata: { input_tokens: 100, output_tokens: 20, total_tokens: 120 } },
+        })
+        .mockRejectedValueOnce(new Error('timeout'));
+
+      await service.invokeStructured('ats', 's', 'u', validSchema, callOptions);
+      await expect(service.invokeStructured('ats', 's', 'u', validSchema, callOptions)).rejects.toThrow(
+        AiUnavailableException,
+      );
+
+      const summary = service.getUsageSummary();
+      expect(summary.ats).toMatchObject({ callCount: 2, failureCount: 1, inputTokens: 100, outputTokens: 20 });
+      expect(summary.tailor).toBeUndefined();
+
+      service.resetUsage();
+      expect(service.getUsageSummary()).toEqual({});
+    });
+
     it('throws AiUnavailableException when no API key is set', async () => {
       delete process.env.OPENAI_API_KEY;
 

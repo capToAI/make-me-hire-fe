@@ -47,6 +47,15 @@ export interface LlmTokenUsage {
   totalTokens: number;
 }
 
+/** Running totals for one task since the process started (or since resetUsage). */
+export interface LlmUsageTotals {
+  callCount: number;
+  failureCount: number;
+  inputTokens: number;
+  outputTokens: number;
+  totalLatencyMs: number;
+}
+
 export interface LlmCallResult<T> {
   data: T;
   latencyMs: number;
@@ -68,6 +77,9 @@ export interface LlmCallResult<T> {
 @Injectable()
 export class LlmService {
   private readonly logger = new Logger(LlmService.name);
+
+  /** Per-task usage totals, for monitoring and the AI eval report. Never holds text. */
+  private readonly usageByTask = new Map<LlmTask, LlmUsageTotals>();
 
   /** Schemas already checked for strict-mode problems (checked once per schema). */
   private readonly checkedSchemaSet = new WeakSet<z.ZodTypeAny>();
@@ -139,6 +151,7 @@ export class LlmService {
         throw new Error('The model returned no parsable output (possibly a refusal).');
       }
 
+      this.recordUsage(task, { isFailure: false, latencyMs, usage });
       this.logger.log(
         `LLM call ok task=${task} model=${model} prompt=${options.promptVersion} ` +
           `tokens_in=${usage?.inputTokens ?? '?'} tokens_out=${usage?.outputTokens ?? '?'} ` +
@@ -154,12 +167,48 @@ export class LlmService {
       };
     } catch (error) {
       const latencyMs = Date.now() - startedAt;
+      this.recordUsage(task, { isFailure: true, latencyMs, usage: null });
       this.logger.error(
         `LLM call failed task=${task} model=${model} prompt=${options.promptVersion} ` +
           `latency_ms=${latencyMs} error="${error instanceof Error ? error.message : 'Unknown error'}"`,
       );
       throw new AiUnavailableException();
     }
+  }
+
+  /**
+   * Usage totals per task (calls, failures, tokens, latency) since start or last reset.
+   */
+  getUsageSummary(): Partial<Record<LlmTask, LlmUsageTotals>> {
+    const summary: Partial<Record<LlmTask, LlmUsageTotals>> = {};
+    this.usageByTask.forEach((totals, task) => {
+      summary[task] = { ...totals };
+    });
+    return summary;
+  }
+
+  /** Clears the usage totals. */
+  resetUsage(): void {
+    this.usageByTask.clear();
+  }
+
+  private recordUsage(
+    task: LlmTask,
+    call: { isFailure: boolean; latencyMs: number; usage: LlmTokenUsage | null },
+  ): void {
+    const totals = this.usageByTask.get(task) ?? {
+      callCount: 0,
+      failureCount: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      totalLatencyMs: 0,
+    };
+    totals.callCount += 1;
+    totals.failureCount += call.isFailure ? 1 : 0;
+    totals.inputTokens += call.usage?.inputTokens ?? 0;
+    totals.outputTokens += call.usage?.outputTokens ?? 0;
+    totals.totalLatencyMs += call.latencyMs;
+    this.usageByTask.set(task, totals);
   }
 
   /**
