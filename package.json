@@ -22,6 +22,7 @@
     "lint:backend": "npm run lint --workspace=backend",
     "test": "npm run test --workspace=backend",
     "test:backend": "npm run test --workspace=backend",
+    "eval:ai": "npm run eval:ai --workspace=backend --",
     "docker:up": "docker compose up --build",
     "docker:down": "docker compose down",
     "docker:dev": "docker compose -f docker-compose.dev.yml up --build",

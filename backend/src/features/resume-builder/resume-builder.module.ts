@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 
+import { AiModule } from '../../shared/ai/ai.module';
 import { ResumeExtractorAgent } from './agent/resume-extractor.agent';
 import { SummaryRefinerAgent } from './agent/summary-refiner.agent';
 import { ResumeBuilderController } from './controller/resume-builder.controller';
@@ -11,7 +12,7 @@ import { ResumeBuilderService } from './services/resume-builder.service';
  * Feature module encapsulating resume extraction, PDF generation, and AI summary refinement.
  */
 @Module({
-  imports: [],
+  imports: [AiModule],
   controllers: [ResumeBuilderController],
   providers: [
     PdfExtractorService,

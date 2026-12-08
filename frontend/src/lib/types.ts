@@ -173,6 +173,47 @@ export interface AtsScoreData {
   resumeName: string;
   position: string;
   analyzedAt: string;
+  /** Engine that produced the score ("heuristic" = basic keyword checker, AI unavailable). */
+  engine?: "ai" | "heuristic";
+  /** One item per job requirement (AI engine only). */
+  requirements?: AtsRequirementView[];
+  /** How the score was built, pillar by pillar (AI engine only). */
+  scoreBreakdown?: AtsScoreBreakdown;
+  /** Plain-language notes for the user, e.g. the job description was cut. */
+  warnings?: string[];
+}
+
+export type AtsRequirementStatus = "met" | "partial" | "not_met";
+
+export interface AtsRequirementView {
+  id: string;
+  name: string;
+  category: string;
+  importance: "must_have" | "nice_to_have";
+  status: AtsRequirementStatus;
+  /** Exact text from the job description that asks for it. */
+  jobQuote: string;
+  /** Lines from the resume that show it (empty when not met). */
+  evidence: { lineId: string; quote: string }[];
+  note: string;
+}
+
+export interface AtsScorePillar {
+  key: string;
+  label: string;
+  points: number;
+  maxPoints: number;
+  isApplicable: boolean;
+}
+
+export interface AtsScoreBreakdown {
+  total: number;
+  pillarList: AtsScorePillar[];
+  /** Why the score was capped, if it was. */
+  capList: string[];
+  scoringVersion: string;
+  /** How the candidate's level compares with the job's level. */
+  seniorityFit?: "below" | "match" | "above" | "unclear";
 }
 
 export interface AtsEvaluationRecord {
@@ -238,6 +279,14 @@ export interface TailoredResumeResponse {
   missingKeywords?: string[];
   matchedSkills?: string[];
   missingSkills?: string[];
+  /** Engine that produced both scores ("heuristic" = basic keyword checker, AI unavailable). */
+  engine?: "ai" | "heuristic";
+  /** Plain-language notes for the user, e.g. the score went down. */
+  warnings?: string[];
+  /** Requirement results for the tailored resume (AI engine only). */
+  requirements?: AtsRequirementView[];
+  /** How the tailored score was built (AI engine only). */
+  scoreBreakdown?: AtsScoreBreakdown;
   resumeId: string;
   tailoredResumeId?: string;
   atsEvaluationId?: string;

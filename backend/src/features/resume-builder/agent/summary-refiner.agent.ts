@@ -1,233 +1,265 @@
-import {
-  Injectable,
-  InternalServerErrorException,
-  Logger,
-} from '@nestjs/common';
-import { HumanMessage, SystemMessage } from '@langchain/core/messages';
-import { ChatOpenAI } from '@langchain/openai';
+import { Injectable, Logger } from '@nestjs/common';
 import { z } from 'zod';
 
+import { AiUnavailableException } from '../../../shared/ai/ai-unavailable.exception';
 import {
-  SUMMARY_REFINEMENT_SYSTEM_PROMPT,
-  buildSummaryRefinementUserPrompt,
+  AddedFact,
+  countWords,
+  findAddedFact,
+  keepAllowedBold,
+} from '../../../shared/ai/fact-check.util';
+import { LlmService } from '../../../shared/ai/llm.service';
+import {
+  BULLETS_REFINE_PROMPT_VERSION,
+  BULLETS_REFINE_SYSTEM_PROMPT,
+  buildBulletsRefineUserPrompt,
+} from '../prompt/project-bullets-refinement.prompt';
+import {
+  SUMMARY_REFINE_PROMPT_VERSION,
+  SUMMARY_REFINE_SYSTEM_PROMPT,
+  buildSummaryRefineUserPrompt,
 } from '../prompt/summary-refinement.prompt';
 
-/**
- * Zod schema defining the expected structured response from the LLM for summary refinement.
- */
-const refinedSummaryZodSchema = z.object({
-  refinedSummary: z
-    .string()
-    .describe('The elevated, polished resume summary text optimized for recruitment review'),
+/** Strict-mode output schemas. */
+export const refinedSummaryOutputSchema = z.object({
+  refinedSummary: z.string().describe('The refined summary text only'),
 });
 
-type RefinedSummaryData = z.infer<typeof refinedSummaryZodSchema>;
+export const refinedBulletsOutputSchema = z.object({
+  refinedBullets: z.array(
+    z.object({
+      draftNumber: z.number().describe('Number of the draft bullet this comes from (1..N)'),
+      text: z.string().describe('The refined bullet text'),
+    }),
+  ),
+});
+
+export interface SummaryRefineResult {
+  /** Plain-language note for the user, e.g. the original text was kept. */
+  notice: string | null;
+  text: string;
+}
+
+export interface BulletsRefineResult {
+  /** Same length and order as the input bullets. */
+  bulletList: string[];
+  notice: string | null;
+}
+
+/** Summary attempts: the first try, plus one retry that is told what was wrong. */
+const MAX_SUMMARY_ATTEMPTS = 2;
+const MAX_SUMMARY_BOLD = 3;
+const MAX_BULLET_BOLD = 2;
+
+const NO_AI_SUMMARY_NOTICE =
+  'AI is not available right now, so only spacing and punctuation were fixed.';
+const NO_SAFE_SUMMARY_NOTICE =
+  'No safe improvement was found: the AI version added details that are not in your summary, so your original text was kept.';
+const NO_AI_BULLETS_NOTICE = 'AI is not available right now, so your bullets were not changed.';
 
 /**
- * LangChain-powered AI Agent dedicated to refining professional resume summaries.
+ * Refines a resume summary and project bullets without changing facts.
+ *
+ * The AI only rewrites wording. Code then checks the answer against the original:
+ * no new numbers or tool-like terms (C++, AWS, KPIs...), sensible length, and bold only
+ * on phrases that are already in the text (summary) or on tools/numbers (bullets).
+ * - Summary: if the check fails, the AI gets one retry with the reason; if that also
+ *   fails, the original text is kept and the user is told.
+ * - Bullets: matched one to one with the drafts by number; a bullet that fails keeps
+ *   its original text.
  */
 @Injectable()
 export class SummaryRefinerAgent {
   private readonly logger = new Logger(SummaryRefinerAgent.name);
 
-  /**
-   * Refines a candidate resume summary using OpenAI LLM or deterministic fallback.
-   *
-   * @param {string} summary - Original resume summary content.
-   * @returns {Promise<string>} Polished resume summary text.
-   */
-  async refineSummary(summary: string): Promise<string> {
-    const apiKey = process.env.OPENAI_API_KEY;
+  constructor(private readonly llmService: LlmService) {}
 
-    if (!apiKey) {
-      this.logger.warn('OPENAI_API_KEY not configured. Utilizing deterministic heuristic summary refiner.');
-      return this.fallbackRefine(summary);
+  /**
+   * @throws AiUnavailableException when the AI fails and the heuristic fallback is not allowed.
+   */
+  async refineSummary(summary: string): Promise<SummaryRefineResult> {
+    const original = normalizeSpaces(summary);
+    if (!original) {
+      return { notice: null, text: '' };
+    }
+    if (!this.llmService.isAvailable()) {
+      return { notice: NO_AI_SUMMARY_NOTICE, text: this.fallbackRefine(original) };
     }
 
     try {
-      this.logger.log(`Invoking AI summary refinement agent for ${summary.length} character summary`);
-      const model = new ChatOpenAI({
-        modelName: process.env.OPENAI_MODEL || 'gpt-4o-mini',
-        temperature: 0.2,
-        openAIApiKey: apiKey,
-      });
-
-      const structuredLlm = model.withStructuredOutput(refinedSummaryZodSchema, {
-        name: 'refine_resume_summary',
-        method: 'functionCalling',
-      });
-
-      const result = (await structuredLlm.invoke([
-        new SystemMessage(SUMMARY_REFINEMENT_SYSTEM_PROMPT),
-        new HumanMessage(buildSummaryRefinementUserPrompt(summary)),
-      ])) as RefinedSummaryData;
-
-      if (!result || !result.refinedSummary || !result.refinedSummary.trim()) {
-        throw new Error('LLM returned an empty or invalid summary refinement.');
+      let previousProblem: string | undefined;
+      for (let attempt = 1; attempt <= MAX_SUMMARY_ATTEMPTS; attempt += 1) {
+        const response = await this.llmService.invokeStructured(
+          'refine',
+          SUMMARY_REFINE_SYSTEM_PROMPT,
+          buildSummaryRefineUserPrompt(original, previousProblem),
+          refinedSummaryOutputSchema,
+          { promptVersion: SUMMARY_REFINE_PROMPT_VERSION, schemaName: 'refined_summary' },
+        );
+        const candidate = this.cleanSummary(response.data.refinedSummary ?? '', original);
+        const problem = this.findSummaryProblem(candidate, original);
+        if (!problem) {
+          return { notice: null, text: candidate };
+        }
+        // Log only the kind of problem, never the text.
+        this.logger.warn(`Summary refine attempt ${attempt} rejected: ${problem.kind}.`);
+        previousProblem = problem.message;
       }
-
-      return result.refinedSummary.trim();
+      // Return the user's text exactly (line breaks included): nothing was changed.
+      return { notice: NO_SAFE_SUMMARY_NOTICE, text: summary.trim() };
     } catch (error) {
-      this.logger.error(
-        `Summary refinement agent error: ${error instanceof Error ? error.message : 'Unknown error'}`,
-      );
-      throw new InternalServerErrorException(
-        `AI Summary Refinement failed: ${error instanceof Error ? error.message : 'Unknown LLM failure'}`,
-      );
+      if (error instanceof AiUnavailableException && this.llmService.isHeuristicFallbackAllowed()) {
+        return { notice: NO_AI_SUMMARY_NOTICE, text: this.fallbackRefine(original) };
+      }
+      throw error;
     }
   }
 
   /**
-   * Deterministic heuristic fallback when an OpenAI API key is unavailable.
-   * Cleans punctuation, normalizes spacing, and formats phrasing while preserving all original text.
-   *
-   * @param {string} text - Raw input text.
-   * @returns {string} Cleaned and normalized text.
+   * No-AI cleanup: normalises spacing, capitalises the first letter and ends with a
+   * full stop. Never changes words.
    */
   fallbackRefine(text: string): string {
-    const cleaned = text
-      .replace(/\r\n/g, '\n')
-      .replace(/\s+/g, ' ')
-      .trim();
-
+    const cleaned = normalizeSpaces(text);
     if (!cleaned) {
       return '';
     }
-
-    // Capitalize first letter if needed
     const formatted = cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
-
-    // Ensure terminal period
-    if (!/[.!?]$/.test(formatted)) {
-      return `${formatted}.`;
-    }
-
-    return formatted;
+    return /[.!?]$/.test(formatted) ? formatted : `${formatted}.`;
   }
 
   /**
-   * Refines draft project bullet points using OpenAI LLM or deterministic fallback.
-   *
-   * @param {string | undefined} projectName - Optional name of the project.
-   * @param {string[] | undefined} technologies - Technologies used in the project.
-   * @param {string[]} bullets - Original bullet points.
-   * @returns {Promise<string[]>} Array of elevated bullet points with action verbs and bold terms.
+   * @throws AiUnavailableException when the AI fails and the heuristic fallback is not allowed.
    */
   async refineProjectBullets(
     projectName?: string,
     technologies?: string[],
     bullets: string[] = [],
-  ): Promise<string[]> {
-    const validBullets = bullets.filter((b) => b && b.trim().length > 0);
-    if (validBullets.length === 0) {
-      return [];
+  ): Promise<BulletsRefineResult> {
+    const draftList = bullets.map(normalizeSpaces).filter(Boolean);
+    if (draftList.length === 0) {
+      return { bulletList: [], notice: null };
     }
+    const toolList = (technologies ?? []).map(normalizeSpaces).filter(Boolean);
 
-    const apiKey = process.env.OPENAI_API_KEY;
-
-    if (!apiKey) {
-      this.logger.warn(
-        'OPENAI_API_KEY not configured. Utilizing deterministic heuristic project bullets refiner.',
-      );
-      return this.fallbackRefineBullets(validBullets, technologies);
+    if (!this.llmService.isAvailable()) {
+      return { bulletList: draftList, notice: NO_AI_BULLETS_NOTICE };
     }
 
     try {
-      this.logger.log(
-        `Invoking AI project bullets refinement agent for ${validBullets.length} bullets (${projectName || 'Untitled Project'})`,
+      const response = await this.llmService.invokeStructured(
+        'refine',
+        BULLETS_REFINE_SYSTEM_PROMPT,
+        buildBulletsRefineUserPrompt(projectName ?? '', toolList, draftList),
+        refinedBulletsOutputSchema,
+        { promptVersion: BULLETS_REFINE_PROMPT_VERSION, schemaName: 'refined_bullets' },
       );
 
-      const model = new ChatOpenAI({
-        modelName: process.env.OPENAI_MODEL || 'gpt-4o-mini',
-        temperature: 0.2,
-        openAIApiKey: apiKey,
+      // One answer per draft number; the first one wins.
+      const textByNumber = new Map<number, string>();
+      (response.data.refinedBullets ?? []).forEach((item) => {
+        const draftNumber = Number(item.draftNumber);
+        if (Number.isInteger(draftNumber) && !textByNumber.has(draftNumber)) {
+          textByNumber.set(draftNumber, item.text ?? '');
+        }
       });
 
-      const schema = z.object({
-        refinedBullets: z
-          .array(z.string())
-          .describe('Array of elevated project bullet points with action verbs and **bold** highlights'),
+      let keptCount = 0;
+      const bulletList = draftList.map((draft, index) => {
+        const candidate = this.cleanBullet(textByNumber.get(index + 1) ?? '', toolList);
+        if (!candidate || !this.isBulletSafe(candidate, draft, toolList)) {
+          keptCount += 1;
+          return draft;
+        }
+        return candidate;
       });
 
-      const structuredLlm = model.withStructuredOutput(schema, {
-        name: 'refine_project_bullets',
-        method: 'functionCalling',
-      });
-
-      const techList = technologies && technologies.length > 0 ? technologies.join(', ') : 'None specified';
-      const promptText = `Project / Initiative Name: ${projectName || 'Not specified'}\nKey Tools / Technologies: ${techList}\n\nDraft Bullet Points:\n${validBullets.map((b, i) => `${i + 1}. ${b}`).join('\n')}\n\nPlease elevate these bullet points for maximum ATS and recruiter impact, selecting domain-aligned action verbs and highlighting key tools, metrics, and outcomes with **bold** syntax.`;
-
-      const systemPrompt = `You are an elite, multi-industry ATS resume strategist and executive hiring specialist across technical and non-technical domains.
-Elevate the candidate's draft project or work bullet points into compelling, professional achievements:
-1. Start each bullet point with an impactful, domain-appropriate past-tense action verb tailored to the role and profession:
-   - Technical/Engineering: Architected, Engineered, Optimized, Automated, Deployed, Integrated, Scaled.
-   - Marketing/Sales/Growth: Spearheaded, Accelerated, Generated, Orchestrated, Converted, Launched, Expanded.
-   - Operations/Management/HR: Streamlined, Standardized, Restructured, Facilitated, Onboarded, Championed.
-   - Finance/Accounting: Audited, Reconciled, Forecasted, Analyzed, Minimized, Allocated.
-   - Healthcare/Clinical: Coordinated, Administered, Assessed, Triaged, Monitored, Formulated.
-   - Design/Creative: Conceptualized, Crafted, Prototyped, Designed, Illustrated, Produced.
-2. STRICT VARIETY MANDATE: NEVER repeat the same starting verb across bullets within the same project. Use a fresh, distinct action verb for every single bullet.
-3. Seamlessly highlight primary technologies, tools, methodologies, metrics, and quantifiable outcomes using **bold** markdown syntax (e.g. **Figma**, **Angular**, **real-time**, **$1.2M**, **PostgreSQL**, **HubSpot**).
-4. Ensure high grammatical precision and conciseness. Preserve all original facts without fabricating fictional company names, imaginary tools, or unsubstantiated claims.
-5. Return an array of refined bullet points in the structured output.`;
-
-      const result = await structuredLlm.invoke([
-        new SystemMessage(systemPrompt),
-        new HumanMessage(promptText),
-      ]);
-
-      if (!result || !Array.isArray(result.refinedBullets) || result.refinedBullets.length === 0) {
-        return this.fallbackRefineBullets(validBullets, technologies);
+      if (keptCount > 0) {
+        this.logger.warn(`Bullet refine: ${keptCount} of ${draftList.length} bullets kept the original text.`);
       }
-
-      return result.refinedBullets.map((b) => b.trim());
+      return {
+        bulletList,
+        notice:
+          keptCount === 0
+            ? null
+            : keptCount === 1
+              ? '1 bullet kept its original text because no safe improvement was found.'
+              : `${keptCount} bullets kept their original text because no safe improvement was found.`,
+      };
     } catch (error) {
-      this.logger.error(
-        `Project bullet refinement agent error: ${error instanceof Error ? error.message : 'Unknown error'}. Falling back to heuristic refiner.`,
-      );
-      return this.fallbackRefineBullets(validBullets, technologies);
+      if (error instanceof AiUnavailableException && this.llmService.isHeuristicFallbackAllowed()) {
+        return { bulletList: draftList, notice: NO_AI_BULLETS_NOTICE };
+      }
+      throw error;
     }
   }
 
-  /**
-   * Deterministic fallback to polish project bullet points when LLM is unavailable.
-   */
-  fallbackRefineBullets(bullets: string[], technologies?: string[]): string[] {
-    const actionVerbs = [
-      'Spearheaded',
-      'Delivered',
-      'Optimized',
-      'Implemented',
-      'Streamlined',
-      'Coordinated',
-      'Designed',
-      'Launched',
-    ];
-
-    return bullets.map((b, idx) => {
-      let cleaned = b.replace(/\r\n/g, ' ').replace(/\s+/g, ' ').trim();
-      if (!cleaned) return cleaned;
-
-      // Check if it already starts with an action verb or bold tag
-      if (!cleaned.startsWith('**')) {
-        const verb = actionVerbs[idx % actionVerbs.length];
-        const lowerFirst = cleaned.charAt(0).toLowerCase() + cleaned.slice(1);
-        cleaned = `**${verb}** ${lowerFirst}`;
-      }
-
-      if (technologies && technologies.length > 0) {
-        for (const tech of technologies) {
-          if (tech && !cleaned.includes(`**${tech}**`) && cleaned.includes(tech)) {
-            cleaned = cleaned.replace(new RegExp(`\\b${tech}\\b`, 'g'), `**${tech}**`);
-          }
-        }
-      }
-
-      if (!/[.!?]$/.test(cleaned)) {
-        cleaned = `${cleaned}.`;
-      }
-
-      return cleaned;
-    });
+  private cleanSummary(text: string, original: string): string {
+    const cleaned = stripWrappingQuotes(normalizeSpaces(text));
+    const lowerOriginal = original.toLowerCase().replace(/\*\*/g, '');
+    return keepAllowedBold(
+      cleaned,
+      (phrase) => lowerOriginal.includes(phrase.trim().toLowerCase()),
+      MAX_SUMMARY_BOLD,
+    ).trim();
   }
+
+  private findSummaryProblem(
+    candidate: string,
+    original: string,
+  ): { kind: 'empty' | AddedFact['kind'] | 'length'; message: string } | null {
+    if (!candidate) {
+      return { kind: 'empty', message: 'it was empty' };
+    }
+    const addedFact = findAddedFact(candidate, original);
+    if (addedFact) {
+      return {
+        kind: addedFact.kind,
+        message: `it added "${addedFact.value}", which is not in the original summary`,
+      };
+    }
+    const originalWordCount = countWords(original);
+    if (
+      countWords(candidate) > Math.max(100, Math.ceil(originalWordCount * 1.5)) ||
+      candidate.length > Math.max(1200, Math.ceil(original.length * 1.5))
+    ) {
+      return { kind: 'length', message: 'it was too long' };
+    }
+    return null;
+  }
+
+  private cleanBullet(text: string, toolList: string[]): string {
+    const cleaned = stripWrappingQuotes(
+      normalizeSpaces(text).replace(/^(?:[-•*·▪●]|\d+[.)])\s+/u, ''),
+    );
+    const lowerToolList = toolList.map((tool) => tool.toLowerCase());
+    return keepAllowedBold(
+      cleaned,
+      (phrase) =>
+        /\p{Nd}/u.test(phrase) || lowerToolList.some((tool) => phrase.toLowerCase().includes(tool)),
+      MAX_BULLET_BOLD,
+    ).trim();
+  }
+
+  private isBulletSafe(candidate: string, draft: string, toolList: string[]): boolean {
+    if (findAddedFact(candidate, `${draft}\n${toolList.join('\n')}`)) {
+      return false;
+    }
+    const wordCount = countWords(candidate);
+    const draftWordCount = countWords(draft);
+    return (
+      wordCount >= Math.min(6, draftWordCount) &&
+      wordCount <= Math.max(40, draftWordCount) &&
+      candidate.length <= Math.max(400, draft.length)
+    );
+  }
+}
+
+function normalizeSpaces(text: string): string {
+  return typeof text === 'string' ? text.replace(/\s+/g, ' ').trim() : '';
+}
+
+function stripWrappingQuotes(text: string): string {
+  const quoted = /^["“](.*)["”]$/u.exec(text);
+  return quoted ? quoted[1].trim() : text;
 }

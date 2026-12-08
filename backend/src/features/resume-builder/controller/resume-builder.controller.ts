@@ -174,8 +174,8 @@ export class ResumeBuilderController {
     description: 'Bad Request - Missing or invalid summary payload',
   })
   @ApiResponse({
-    status: 500,
-    description: 'Internal Server Error - AI refinement agent failure',
+    status: 503,
+    description: 'Service Unavailable - the AI service failed; try again in a minute',
   })
   async refineSummary(
     @Body() dto: RefineSummaryDto,
@@ -210,8 +210,8 @@ export class ResumeBuilderController {
     description: 'Bad Request - Missing or invalid project bullets payload',
   })
   @ApiResponse({
-    status: 500,
-    description: 'Internal Server Error - AI refinement failure',
+    status: 503,
+    description: 'Service Unavailable - the AI service failed; try again in a minute',
   })
   async refineProjectBullets(
     @Body() dto: RefineProjectBulletsDto,

@@ -150,8 +150,10 @@ export class ResumeTailorTool {
   }
 
   /**
-   * Generates a tailored resume and categorized change log using deterministic heuristics
-   * when LLM is offline or unconfigured.
+   * Rule-based tailoring used when the AI is not available. It changes ONLY the skills
+   * list (job skills first, equivalent names matched to the job, confirmed skills added).
+   * It never rewrites the summary or bullets: text rules without an AI produced
+   * awkward, untrue-sounding text. The change list holds only real changes.
    */
   tailorDeterministically(
     originalResumeData: Record<string, any>,
@@ -165,199 +167,51 @@ export class ResumeTailorTool {
       ? tailored.sectionOrder
       : Object.keys(sections);
 
-    const summaryChanges: TailorChangeItem[] = [];
-    const experienceChanges: TailorChangeItem[] = [];
-    const keywordChanges: TailorChangeItem[] = [];
     const skillChanges: TailorChangeItem[] = [];
-
     const jobSkills = this.analyzerTool.extractSkillsFromJobDescription(jobDescription);
-    const jobTokens = Array.from(this.analyzerTool.extractTokens(jobDescription));
 
-    // 1. Process Skills Section
-    let skillsModified = false;
+    const addedList: string[] = [];
+    let isFirstSkillsSection = true;
     for (const secId of sectionOrder) {
       const section = sections[secId];
-      if (section?.type === 'skills' && section.data) {
-        const { items, added, reordered, harmonized } = this.applySkillsEnhancement(
-          section,
-          jobSkills,
-          confirmedSkills,
-        );
-        section.data.items = items;
-        skillsModified = true;
-
-        if (harmonized.length > 0) {
-          skillChanges.push({
-            title: 'Harmonized Technology Phrasing',
-            description: `Aligned existing skills to match job description keywords: ${harmonized
-              .map((h) => `'${h.from}' -> '${h.to}'`)
-              .join(', ')}.`,
-            impact: 'Ensures exact keyword matches for automated ATS screening filters without altering factual skills.',
-          });
-        }
-
-        if (reordered) {
-          skillChanges.push({
-            title: 'Reordered Technical Skills',
-            description: 'Prioritized skills explicitly sought in the job description at the front of the list.',
-            impact: 'Boosts immediate ATS scanner match and recruiter scan velocity.',
-          });
-        }
-
-        if (added.length > 0) {
-          skillChanges.push({
-            title: 'Incorporated User-Confirmed Skills',
-            description: `Added confirmed competencies: ${added.join(', ')}.`,
-            impact: 'Fulfills mandatory job description skill requirements.',
-          });
-        }
+      if (section?.type !== 'skills' || !section.data) {
+        continue;
       }
-    }
+      // Confirmed skills go into the first skills section only.
+      const { items, added, reordered, harmonized } = this.applySkillsEnhancement(
+        section,
+        jobSkills,
+        isFirstSkillsSection ? confirmedSkills : [],
+      );
+      isFirstSkillsSection = false;
+      section.data.items = items;
+      addedList.push(...added);
 
-    // 2. Process Summary Section
-    for (const secId of sectionOrder) {
-      const section = sections[secId];
-      if (section?.type === 'summary' && section.data?.text) {
-        const currentSummary = section.data.text.trim();
-        // Identify top matched skills to highlight
-        const topMatched = jobSkills.slice(0, 3).join(', ');
-        const enhancedSummary = topMatched && !currentSummary.toLowerCase().includes(topMatched.toLowerCase())
-          ? `${currentSummary} Results-oriented professional with demonstrated expertise in ${topMatched}, focused on driving scalable solutions aligning with target role objectives.`
-          : currentSummary;
-
-        if (enhancedSummary !== currentSummary) {
-          section.data.text = enhancedSummary;
-          summaryChanges.push({
-            title: 'Targeted Professional Summary',
-            description: 'Enhanced summary narrative to emphasize core technologies and objectives aligned with the role.',
-            impact: 'Creates an immediate high-scoring ATS relevance anchor in the top third of the resume.',
-          });
-        }
-      }
-    }
-
-    // 3. Process Experience Section
-    for (const secId of sectionOrder) {
-      const section = sections[secId];
-      const strongVerbs = [
-        'Led',
-        'Developed',
-        'Architected',
-        'Implemented',
-        'Spearheaded',
-        'Engineered',
-        'Optimized',
-        'Streamlined',
-        'Delivered',
-        'Coordinated',
-        'Designed',
-        'Accelerated',
-        'Managed',
-        'Directed',
-        'Built',
-        'Orchestrated',
-      ];
-      const deliveryStarters = [
-        'Successfully delivered',
-        'Spearheaded the delivery of',
-        'Streamlined and executed',
-        'Coordinated and delivered',
-        'Optimized and executed',
-      ];
-
-      if (section?.type === 'experience' && Array.isArray(section.data?.entries)) {
-        let bulletsUpdated = 0;
-        section.data.entries.forEach((entry: any) => {
-          if (Array.isArray(entry.bullets) && entry.bullets.length > 0) {
-            // Refine weak bullet points with action-oriented phrasing without altering facts
-            entry.bullets = entry.bullets.map((bullet: string) => {
-              if (
-                bullet &&
-                !strongVerbs.some((v) => bullet.startsWith(v) || bullet.startsWith(`**${v}`))
-              ) {
-                const prefix = deliveryStarters[bulletsUpdated % deliveryStarters.length];
-                bulletsUpdated++;
-                return `${prefix}: ${bullet.charAt(0).toLowerCase() + bullet.slice(1)}`;
-              }
-              return bullet;
-            });
-          }
+      if (harmonized.length > 0) {
+        skillChanges.push({
+          title: 'Skill names matched to the job',
+          description: harmonized.map((h) => `"${h.from}" → "${h.to}"`).join(', '),
+          impact: 'Uses the same name as the job description.',
         });
-
-        if (bulletsUpdated > 0) {
-          experienceChanges.push({
-            title: 'Strengthened Action Verbs in Experience',
-            description: `Refined ${bulletsUpdated} experience bullet points with impactful verbs and clear responsibility delineation.`,
-            impact: 'Enhances qualitative ATS parser scoring and hiring manager readability.',
-          });
-        }
       }
-    }
-
-    // 4. Process Project / Custom Sections
-    const projectChanges: TailorChangeItem[] = [];
-    const projectDeliveryStarters = [
-      'Spearheaded and launched',
-      'Delivered and optimized',
-      'Coordinated the execution of',
-      'Successfully delivered',
-      'Architected and deployed',
-    ];
-    for (const secId of sectionOrder) {
-      const section = sections[secId];
-      if ((section?.type === 'custom' || section?.type === 'projects') && Array.isArray(section.data?.entries)) {
-        let projectBulletsUpdated = 0;
-        section.data.entries.forEach((entry: any) => {
-          if (Array.isArray(entry.bullets) && entry.bullets.length > 0) {
-            entry.bullets = entry.bullets.map((bullet: string) => {
-              if (
-                bullet &&
-                !['Architected', 'Engineered', 'Developed', 'Implemented', 'Spearheaded', 'Delivered', 'Optimized', 'Designed', 'Launched', 'Led', 'Built', 'Coordinated'].some(
-                  (v) => bullet.startsWith(v) || bullet.startsWith(`**${v}`)
-                )
-              ) {
-                const prefix = projectDeliveryStarters[projectBulletsUpdated % projectDeliveryStarters.length];
-                projectBulletsUpdated++;
-                return `${prefix}: ${bullet.charAt(0).toLowerCase() + bullet.slice(1)}`;
-              }
-              return bullet;
-            });
-          }
+      if (reordered) {
+        skillChanges.push({
+          title: 'Skills reordered',
+          description: 'Skills this job asks for are now listed first.',
+          impact: '',
         });
-
-        if (projectBulletsUpdated > 0) {
-          projectChanges.push({
-            title: `Enhanced ${section.title || 'Project'} Descriptions`,
-            description: `Strengthened ${projectBulletsUpdated} project bullets with proactive action verbs and domain delineation.`,
-            impact: 'Highlights strategic delivery and execution depth to ATS scanners and recruiters.',
-          });
-        }
       }
     }
 
-    // 5. Keyword Changes
-    const topKeywords = jobTokens.slice(0, 5).map((t) => t.charAt(0).toUpperCase() + t.slice(1));
-    if (topKeywords.length > 0) {
-      keywordChanges.push({
-        title: 'Target Keyword Alignment',
-        description: `Optimized density for key domain terms: ${topKeywords.join(', ')}.`,
-        impact: 'Increases ATS keyword density score across relevant sections.',
-      });
-    }
-
-    if (summaryChanges.length === 0) {
-      summaryChanges.push({
-        title: 'Preserved Core Summary',
-        description: 'Original professional summary already provides relevant foundation.',
-        impact: 'Maintained authentic candidate voice.',
-      });
-    }
-
-    if (experienceChanges.length === 0) {
-      experienceChanges.push({
-        title: 'Maintained Experience Integrity',
-        description: 'Existing work history accurately reflects responsibilities and achievements.',
-        impact: 'Preserves 100% factual accuracy.',
+    if (confirmedSkills.length > 0 && !isFirstSkillsSection) {
+      // The frontend relies on the word "confirmed" in this title.
+      skillChanges.unshift({
+        title: 'User-confirmed skills added',
+        description:
+          addedList.length > 0
+            ? `Added the skills you confirmed: ${addedList.join(', ')}.`
+            : 'The skills you confirmed were already in your skills list.',
+        impact: 'These job requirements now appear in your skills section.',
       });
     }
 
@@ -373,10 +227,10 @@ export class ResumeTailorTool {
     return {
       tailoredResumeData: tailored,
       changes: {
-        summary: summaryChanges,
-        experience: experienceChanges,
-        projects: projectChanges,
-        keywords: keywordChanges,
+        summary: [],
+        experience: [],
+        projects: [],
+        keywords: [],
         skills: skillChanges,
       },
       suggestedSkills,

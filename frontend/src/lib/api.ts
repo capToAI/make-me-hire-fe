@@ -133,6 +133,8 @@ export async function extractResumeFromPdf(
 export interface RefineSummaryData {
   oldSummary: string;
   newSummary: string;
+  /** Note for the user, e.g. the original text was kept because no safe improvement was found. */
+  notice?: string;
 }
 
 export interface RefineSummaryResponse {
@@ -193,6 +195,7 @@ export async function refineSummaryWithAi(
       data: {
         oldSummary: resJson.oldSummary || trimmed,
         newSummary: resJson.newSummary.trim(),
+        notice: typeof resJson.notice === "string" ? resJson.notice : undefined,
       },
     };
   } catch (err: unknown) {
@@ -210,6 +213,8 @@ export async function refineSummaryWithAi(
 export interface RefineProjectBulletsData {
   originalBullets: string[];
   refinedBullets: string[];
+  /** Note for the user, e.g. some bullets kept their original text. */
+  notice?: string;
 }
 
 export interface RefineProjectBulletsResponse {
@@ -276,6 +281,7 @@ export async function refineProjectBulletsWithAi(params: {
       data: {
         originalBullets: resJson.originalBullets || filteredBullets,
         refinedBullets: resJson.refinedBullets,
+        notice: typeof resJson.notice === "string" ? resJson.notice : undefined,
       },
     };
   } catch (err: unknown) {
