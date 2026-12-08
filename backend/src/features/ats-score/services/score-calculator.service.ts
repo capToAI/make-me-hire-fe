@@ -121,7 +121,13 @@ export class ScoreCalculatorService {
 
     return {
       ...lists,
-      breakdown: { capList, pillarList, scoringVersion: SCORING_VERSION, total },
+      breakdown: {
+        capList,
+        pillarList,
+        scoringVersion: SCORING_VERSION,
+        seniorityFit: input.seniorityFit,
+        total,
+      },
       rank: this.analyzerTool.getRankFromScore(total),
       score: total,
     };

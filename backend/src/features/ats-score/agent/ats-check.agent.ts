@@ -55,7 +55,7 @@ const feedbackItemSchema = z.object({
   text: z.string(),
 });
 
-const assessmentOutputSchema = z.object({
+export const assessmentOutputSchema = z.object({
   results: z.array(
     z.object({
       requirementId: z.string(),
@@ -280,9 +280,10 @@ export class AtsCheckAgent {
 
   /**
    * A skill-like requirement that matches a term the candidate lists (skill, project
-   * tool, language, certificate) is "met", whatever the AI said.
+   * tool, language, certificate) is "met", whatever the AI said. Pure code, no AI call:
+   * also used when rescoring a tailored resume.
    */
-  private applySkillMatch(
+  applySkillMatch(
     requirement: JobRequirement,
     result: RequirementResult,
     serialized: SerializedResume,

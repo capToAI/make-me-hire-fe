@@ -21,7 +21,6 @@ describe('AtsScoreService', () => {
   let service: AtsScoreService;
   let analyzerTool: AtsAnalyzerTool;
   let llmService: LlmService;
-  let resumeTailorAgent: ResumeTailorAgent;
   const originalApiKey = process.env.OPENAI_API_KEY;
   const originalFallback = process.env.AI_ALLOW_HEURISTIC_FALLBACK;
   let mockResumeRepo: Partial<Record<keyof Repository<Resume>, jest.Mock>>;
@@ -91,6 +90,21 @@ describe('AtsScoreService', () => {
     jest.restoreAllMocks();
   });
 
+  /** TypeScript is shown only in the summary (an editable line), NestJS in skills. */
+  const RESUME_WITH_SUMMARY_DATA = {
+    sectionOrder: ['b', 's', 'k'],
+    sections: {
+      b: { id: 'b', type: 'basic', visible: true, data: { name: 'Aswani Kumar', jobTitle: 'Software Engineer' } },
+      s: {
+        id: 's',
+        type: 'summary',
+        visible: true,
+        data: { text: 'Software engineer building TypeScript APIs and leading code reviews for the team.' },
+      },
+      k: { id: 'k', type: 'skills', visible: true, data: { items: ['NestJS'] } },
+    },
+  };
+
   beforeEach(async () => {
     // Default: no API key, so the heuristic engine runs and no real AI call is made.
     delete process.env.OPENAI_API_KEY;
@@ -103,6 +117,9 @@ describe('AtsScoreService', () => {
         }
         if (where.id === 'resume-other-user') {
           return { ...mockResume, id: 'resume-other-user', user_id: 99 };
+        }
+        if (where.id === 'resume-with-summary') {
+          return { ...mockResume, id: 'resume-with-summary', data: RESUME_WITH_SUMMARY_DATA };
         }
         return null;
       }),
@@ -145,7 +162,6 @@ describe('AtsScoreService', () => {
     service = module.get<AtsScoreService>(AtsScoreService);
     analyzerTool = module.get<AtsAnalyzerTool>(AtsAnalyzerTool);
     llmService = module.get<LlmService>(LlmService);
-    resumeTailorAgent = module.get<ResumeTailorAgent>(ResumeTailorAgent);
   });
 
   it('should be defined', () => {
@@ -193,10 +209,15 @@ describe('AtsScoreService', () => {
     const JD =
       'Senior Software Engineer. You must have strong TypeScript skills. Experience with NestJS is required. AWS experience is a plus.';
 
-    function mockLlm(isJobDescription = true) {
+    const EMPTY_TAILOR_OUTPUT = { edits: [], skillRenames: [] };
+
+    function mockLlm(isJobDescription = true, tailorOutput: any = EMPTY_TAILOR_OUTPUT) {
       process.env.OPENAI_API_KEY = 'test-key';
       return jest.spyOn(llmService, 'invokeStructured').mockImplementation(async (task: string) => {
         const base = { latencyMs: 1, model: 'test-model', promptVersion: 'test', usage: null };
+        if (task === 'tailor') {
+          return { ...base, data: tailorOutput } as any;
+        }
         if (task === 'jd_parser') {
           return {
             ...base,
@@ -290,27 +311,191 @@ describe('AtsScoreService', () => {
       expect(mockAtsEvaluationRepo.save).not.toHaveBeenCalled();
     });
 
-    it('tailorResume scores both versions with the AI engine and returns requirement details', async () => {
+    const tasksOf = (spy: jest.SpyInstance) => spy.mock.calls.map((call) => call[0]);
+
+    it('tailorResume with no edits keeps the score: nothing is re-assessed', async () => {
       const spy = mockLlm();
-      // The tailor agent (rewritten in Phase 4) is stubbed: it returns the resume unchanged.
-      jest.spyOn(resumeTailorAgent, 'tailorResume').mockResolvedValue({
-        tailoredResumeData: JSON.parse(JSON.stringify(mockResume.data)),
-        changes: { summary: [], experience: [], projects: [], keywords: [], skills: [] },
-        suggestedSkills: [],
-        warnings: [],
-      });
 
       const result = await service.tailorResume(mockUser, { resumeId: 'resume-uuid-1', jobDescription: JD });
 
-      // 2 calls for the original (parse + assess), then 1 assess for the tailored resume (parse is cached).
-      expect(spy).toHaveBeenCalledTimes(3);
+      // parse + assess (baseline) + tailor. No second assess: nothing changed.
+      expect(tasksOf(spy)).toEqual(['jd_parser', 'ats', 'tailor']);
       expect(result.engine).toBe('ai');
-      expect(result.scoreDifference).toBe(result.tailoredScore - result.originalScore);
       expect(result.scoreDifference).toBe(0);
       expect(result.requirements?.length).toBe(3);
       expect(result.scoreBreakdown?.total).toBe(result.tailoredScore);
       const warningList = result.warnings ?? [];
       expect(new Set(warningList).size).toBe(warningList.length);
+    });
+
+    it('keeps a met requirement without a new AI call when its evidence is still there', async () => {
+      const spy = mockLlm(true, {
+        edits: [
+          {
+            itemId: 'SUM',
+            newText: 'Software engineer building TypeScript APIs, leading code reviews and mentoring the team on clean code.',
+            requirementIds: ['R1'],
+            reason: 'Clearer.',
+          },
+        ],
+        skillRenames: [],
+      });
+
+      const result = await service.tailorResume(mockUser, { resumeId: 'resume-with-summary', jobDescription: JD });
+
+      expect(tasksOf(spy)).toEqual(['jd_parser', 'ats', 'tailor']);
+      expect(result.requirements?.find((r) => r.id === 'R1')?.status).toBe('met');
+      expect(result.changes.summary[0].title).toBe('Summary rewritten');
+    });
+
+    it('re-assesses only a requirement whose evidence an edit removed, and warns', async () => {
+      const spy = mockLlm(true, {
+        edits: [
+          {
+            itemId: 'SUM',
+            newText: 'Software engineer building backend APIs and leading code reviews for the whole team.',
+            requirementIds: [],
+            reason: 'Shorter.',
+          },
+        ],
+        skillRenames: [],
+      });
+
+      const result = await service.tailorResume(mockUser, { resumeId: 'resume-with-summary', jobDescription: JD });
+
+      expect(tasksOf(spy)).toEqual(['jd_parser', 'ats', 'tailor', 'ats']);
+      // The re-assessment is asked about R1 only.
+      const reassessPrompt: string = spy.mock.calls[3][2];
+      expect(reassessPrompt).toContain('"id": "R1"');
+      expect(reassessPrompt).not.toContain('"id": "R3"');
+      expect(result.requirements?.find((r) => r.id === 'R1')?.status).toBe('not_met');
+      expect(result.scoreDifference).toBeLessThan(0);
+      expect(result.warnings?.join(' ')).toContain('less clear in the tailored version: TypeScript');
+    });
+
+    it('suggests unmet skills with a real what-if score impact', async () => {
+      mockLlm();
+
+      const result = await service.tailorResume(mockUser, { resumeId: 'resume-uuid-1', jobDescription: JD });
+
+      expect(result.suggestedSkills).toEqual([
+        expect.objectContaining({
+          name: 'AWS',
+          reason: 'Job asks: "AWS experience is a plus"',
+          relevance: 'medium',
+          status: 'pending',
+        }),
+      ]);
+      expect(result.suggestedSkills[0].scoreImpact).toBeGreaterThan(0);
+    });
+
+    it('marks a confirmed skill as met in code and stops suggesting it', async () => {
+      const spy = mockLlm();
+
+      const result = await service.tailorResume(mockUser, {
+        resumeId: 'resume-uuid-1',
+        jobDescription: JD,
+        confirmedSkills: ['AWS'],
+      });
+
+      expect(tasksOf(spy)).toEqual(['jd_parser', 'ats', 'tailor']);
+      expect(result.requirements?.find((r) => r.id === 'R3')?.status).toBe('met');
+      expect(result.suggestedSkills).toEqual([]);
+      expect(result.scoreDifference).toBeGreaterThan(0);
+    });
+
+    describe('baseline reuse', () => {
+      async function runAtsCheck() {
+        const check = await service.checkAtsScore(mockUser, { resumeId: 'resume-uuid-1', jobDescription: JD });
+        const savedEntity = mockAtsEvaluationRepo.create!.mock.results[0].value;
+        return { check, savedEntity };
+      }
+
+      it('reuses the linked ATS check, so the "before" score is the one the user saw', async () => {
+        const spy = mockLlm();
+        const { check, savedEntity } = await runAtsCheck();
+        mockAtsEvaluationRepo.findOne!.mockResolvedValueOnce({
+          ...savedEntity,
+          createdAt: new Date(Date.now() + 1000),
+        });
+        spy.mockClear();
+
+        const result = await service.tailorResume(mockUser, {
+          resumeId: 'resume-uuid-1',
+          jobDescription: JD,
+          atsEvaluationId: 'eval-uuid-1',
+        });
+
+        expect(tasksOf(spy)).toEqual(['tailor']);
+        expect(result.originalScore).toBe(check.score);
+        expect(result.atsEvaluationId).toBe('eval-uuid-1');
+      });
+
+      it('does not reuse an evaluation of a different resume', async () => {
+        const spy = mockLlm();
+        const { savedEntity } = await runAtsCheck();
+        mockAtsEvaluationRepo.findOne!.mockResolvedValueOnce({
+          ...savedEntity,
+          resumeId: 'some-other-resume',
+          createdAt: new Date(Date.now() + 1000),
+        });
+        spy.mockClear();
+
+        await service.tailorResume(mockUser, {
+          resumeId: 'resume-uuid-1',
+          jobDescription: JD,
+          atsEvaluationId: 'eval-uuid-1',
+        });
+
+        // The JD parse is cached, but the resume is assessed again.
+        expect(tasksOf(spy)).toEqual(['ats', 'tailor']);
+      });
+
+      it('does not reuse it when the resume changed after the check', async () => {
+        const spy = mockLlm();
+        const { savedEntity } = await runAtsCheck();
+        mockAtsEvaluationRepo.findOne!.mockResolvedValueOnce({
+          ...savedEntity,
+          createdAt: new Date(Date.now() - 60_000),
+        });
+        spy.mockClear();
+
+        await service.tailorResume(mockUser, {
+          resumeId: 'resume-uuid-1',
+          jobDescription: JD,
+          atsEvaluationId: 'eval-uuid-1',
+        });
+
+        expect(tasksOf(spy)).toEqual(['ats', 'tailor']);
+      });
+
+      it('does not reuse it for a different job description', async () => {
+        const spy = mockLlm();
+        const { savedEntity } = await runAtsCheck();
+        mockAtsEvaluationRepo.findOne!.mockResolvedValueOnce({
+          ...savedEntity,
+          createdAt: new Date(Date.now() + 1000),
+        });
+        spy.mockClear();
+
+        await service.tailorResume(mockUser, {
+          resumeId: 'resume-uuid-1',
+          jobDescription: `${JD} Docker is a plus.`,
+          atsEvaluationId: 'eval-uuid-1',
+        });
+
+        expect(tasksOf(spy)).toEqual(['jd_parser', 'ats', 'tailor']);
+      });
+    });
+
+    it('returns 503 from tailoring when the AI fails and fallback is not allowed', async () => {
+      process.env.OPENAI_API_KEY = 'test-key';
+      jest.spyOn(llmService, 'invokeStructured').mockRejectedValue(new AiUnavailableException());
+
+      await expect(
+        service.tailorResume(mockUser, { resumeId: 'resume-uuid-1', jobDescription: JD }),
+      ).rejects.toThrow(AiUnavailableException);
+      expect(mockResumeRepo.save).not.toHaveBeenCalled();
     });
 
     it('uses the heuristic when the AI fails and fallback is allowed', async () => {

@@ -35,7 +35,7 @@ describe('serializeResume', () => {
       'TITLE', 'SUM', 'SK1', 'EXP1', 'EXP1.B1', 'EXP1.B3', 'EXP2', 'EXP2.B1',
       'PRJ1', 'PRJ1.B1', 'EDU1', 'CERT1', 'LANG1', 'CUS1', 'CUS1.B1',
     ]);
-    expect(serialized.lineById.get('EXP1.B3')!.location).toEqual({ bulletIndex: 2, entryId: 'a', sectionId: 'exp' });
+    expect(serialized.lineById.get('EXP1.B3')!.location).toEqual({ bulletIndex: 2, entryId: 'a', entryIndex: 0, sectionId: 'exp' });
   });
 
   it('keeps two jobs with the same role apart', () => {

@@ -1,494 +1,467 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { HumanMessage, SystemMessage } from '@langchain/core/messages';
-import { ChatOpenAI } from '@langchain/openai';
 import { z } from 'zod';
 
+import { LlmService } from '../../../shared/ai/llm.service';
 import {
-  RESUME_TAILOR_SYSTEM_PROMPT,
-  buildResumeTailorUserPrompt,
-} from '../prompt/resume-tailor.prompt';
-import { AtsAnalyzerTool } from './tools/ats-analyzer.tool';
-import { ResumeTailorTool } from './tools/resume-tailor.tool';
+  JobRequirement,
+  JobRequirements,
+  RequirementResult,
+} from '../models/job-requirements.interface';
 import {
-  SuggestedSkillItem,
   TailorChangeItem,
   TailoredChangesGroupDto,
 } from '../models/resume-tailor.dto';
-import { isSkillCoveredByCandidate } from '../utils/skill-aliases';
+import {
+  TAILOR_PROMPT_VERSION,
+  TAILOR_SYSTEM_PROMPT,
+  buildTailorUserPrompt,
+} from '../prompt/resume-tailor.prompt';
+import { ExperienceFacts } from '../utils/experience-calculator';
+import { ResumeLine, SerializedResume } from '../utils/resume-serializer';
+import { areSkillsEquivalent, isSkillCoveredByCandidate } from '../utils/skill-aliases';
+import {
+  GuardContext,
+  GuardRule,
+  checkTailorEdit,
+  isSkillRenameAllowed,
+} from '../utils/tailor-fact-guard';
+import { normalizeForMatch } from '../utils/text-match.util';
+import { DeterministicTailorResult, ResumeTailorTool } from './tools/resume-tailor.tool';
 
-// Change items are shown to the user as "what the AI changed". Never invent text here:
-// missing fields stay empty and empty items are dropped in mapChanges.
-const flexibleChangeItemSchema = z.union([
-  z.string().transform((val) => ({
-    title: '',
-    description: val,
-    impact: '',
-  })),
-  z.record(z.any()).transform((obj) => ({
-    title: String(obj.title || obj.name || obj.headline || ''),
-    description: String(obj.description || obj.details || obj.desc || ''),
-    impact: String(obj.impact || obj.reason || ''),
-  })),
-]);
-
-const flexibleSuggestedSkillSchema = z.union([
-  z.string().transform((name) => ({
-    name,
-    reason: 'Mentioned in job description as a desired capability',
-    relevance: 'medium' as const,
-  })),
-  z.record(z.any()).transform((obj) => {
-    const rawRelevance = String(obj.relevance || 'medium').toLowerCase();
-    const relevance: 'high' | 'medium' | 'low' =
-      rawRelevance === 'high' || rawRelevance === 'low' ? rawRelevance : 'medium';
-    return {
-      name: String(obj.name || obj.skill || obj.title || ''),
-      reason: String(obj.reason || obj.description || 'Desired capability from job description'),
-      relevance,
-    };
-  }),
-]);
-
-const resumeTailorZodSchema = z.object({
-  tailoredJobTitle: z
-    .string()
-    .optional()
-    .describe('Optimized target professional headline/job title matching the target job description seniority and role, e.g. "Senior Financial Analyst | GAAP, Modeling & Budgeting" or "Senior Software Engineer | Cloud & Distributed Systems"'),
-  tailoredSummary: z
-    .string()
-    .optional()
-    .describe('Factually elevated professional summary aligning candidate background with the target role'),
-  experienceBullets: z
-    .array(
-      z.object({
-        // Kept lenient so one missing id does not fail the whole call; entries without a
-        // matching id are skipped and counted (see appliedEntryIdSet below).
-        id: z.string().optional().default('').describe('Exact "id" of this experience entry, copied from the input JSON. Required.'),
-        company: z.string().optional().default('').describe('Original company name (must remain identical)'),
-        role: z.string().optional().default('').describe('Original job role (must remain identical)'),
-        bullets: z.array(z.string()).default([]).describe('Enhanced bullet points with active verbs and JD keywords'),
-      }),
-    )
-    .optional()
-    .describe('Enhanced bullet points for work experience entries'),
-  projectBullets: z
-    .array(
-      z.object({
-        id: z.string().optional().default('').describe('Exact "id" of this project/custom entry, copied from the input JSON. Required.'),
-        heading: z.string().optional().default('').describe('Original project heading (must remain identical)'),
-        bullets: z.array(z.string()).default([]).describe('Enhanced bullet points emphasizing target domain competencies, methodologies, and impact'),
-      }),
-    )
-    .optional()
-    .describe('Enhanced bullet points or descriptions for project/custom entries'),
-  tailoredSkills: z
-    .array(z.string())
-    .describe('Optimized list of skills (containing candidate skills + user confirmed skills only)'),
-  changes: z.object({
-    summary: z.array(flexibleChangeItemSchema).optional().default([]).describe('Summary changes'),
-    experience: z.array(flexibleChangeItemSchema).optional().default([]).describe('Experience changes'),
-    projects: z.array(flexibleChangeItemSchema).optional().default([]).describe('Project changes'),
-    keywords: z.array(flexibleChangeItemSchema).optional().default([]).describe('Keyword changes'),
-    skills: z.array(flexibleChangeItemSchema).optional().default([]).describe('Skills changes'),
-  }),
-  suggestedSkills: z
-    .array(flexibleSuggestedSkillSchema)
-    .optional()
-    .default([])
-    .describe('Skills required by the job description but not in candidate resume (requiring confirmation)'),
+/** Strict-mode output schema: edits by item id, plus skill renames. */
+export const tailorOutputSchema = z.object({
+  edits: z.array(
+    z.object({
+      itemId: z.string().describe('Editable item id, e.g. TITLE, SUM or EXP1.B2'),
+      newText: z.string().describe('The full new text for this item'),
+      requirementIds: z.array(z.string()).describe('Requirement ids this edit helps; may be empty'),
+      reason: z.string().describe('Max 20 words, plain English, for the candidate'),
+    }),
+  ),
+  skillRenames: z.array(
+    z.object({
+      from: z.string().describe('Existing skill name, exactly as in the resume'),
+      to: z.string().describe("The job's name for exactly the same skill"),
+      requirementId: z.string().nullable().describe('Requirement id this rename matches, or null'),
+    }),
+  ),
 });
 
-export type ResumeTailorLlmOutput = z.infer<typeof resumeTailorZodSchema>;
+type TailorOutput = z.infer<typeof tailorOutputSchema>;
 
-export interface TailoredAgentResult {
-  tailoredResumeData: Record<string, any>;
-  changes: TailoredChangesGroupDto;
-  suggestedSkills: SuggestedSkillItem[];
-  /** Plain-language notes for the user, e.g. some entries could not be updated. */
-  warnings?: string[];
+export interface TailorInput {
+  confirmedSkillList: string[];
+  facts: ExperienceFacts;
+  jobRequirements: JobRequirements;
+  rejectedSkillList: string[];
+  /** Requirement results of the ORIGINAL resume (the baseline). */
+  resultList: RequirementResult[];
+  resumeData: Record<string, any>;
+  /** Serialized ORIGINAL resume (same as serializeResume(resumeData)). */
+  serialized: SerializedResume;
 }
 
+export interface AppliedEdit {
+  after: string;
+  before: string;
+  itemId: string;
+  line: ResumeLine;
+  reason: string;
+  /** Valid requirement ids this edit is meant to help. */
+  requirementIdList: string[];
+}
+
+export interface AiTailorResult {
+  appliedEditList: AppliedEdit[];
+  changes: TailoredChangesGroupDto;
+  promptVersion: string;
+  /** Count of AI edits dropped by the fact guard, per rule (for logs and tests). */
+  rejectedCountByRule: Partial<Record<GuardRule, number>>;
+  tailoredResumeData: Record<string, any>;
+  warnings: string[];
+}
+
+interface SkillPlanResult {
+  addedList: string[];
+  isReordered: boolean;
+  renameList: Array<{ from: string; to: string }>;
+  hasSkillsSection: boolean;
+}
+
+const MAX_CHANGE_TEXT_CHARS = 140;
+
+/** Guard rules that mean "this edit added a fact"; these are counted in the user warning. */
+const FACT_GUARD_RULE_LIST: GuardRule[] = [
+  'company',
+  'level',
+  'new_term',
+  'numbers',
+  'rejected_skill',
+  'unmet_requirement',
+];
+
+/**
+ * Tailors a resume for one job with checked edits.
+ *
+ * The AI proposes new text for existing items (headline, summary, bullets) by id.
+ * Code then checks every edit with the fact guard (G1-G8), applies accepted edits by
+ * id to a copy of the resume (names, dates and companies are never touched), orders
+ * skills and adds confirmed skills itself, and builds the change list from the real
+ * differences. The AI never returns a full resume.
+ */
 @Injectable()
 export class ResumeTailorAgent {
   private readonly logger = new Logger(ResumeTailorAgent.name);
 
   constructor(
     private readonly tailorTool: ResumeTailorTool,
-    private readonly analyzerTool: AtsAnalyzerTool,
+    private readonly llmService: LlmService,
   ) {}
 
   /**
-   * Tailors a candidate's resume for a job description using LLM with deterministic fallback.
+   * AI tailoring with checked edits.
+   *
+   * @throws AiUnavailableException when the AI call fails (the caller decides about
+   *   any fallback, so both scores and the edits always come from one engine).
    */
-  async tailorResume(
-    originalResumeData: Record<string, any>,
-    jobDescription: string,
-    atsContext: {
-      matchedKeywords?: string[];
-      missingKeywords?: string[];
-      matchedSkills?: string[];
-      missingSkills?: string[];
-    },
-    confirmedSkills: string[] = [],
-    rejectedSkills: string[] = [],
-  ): Promise<TailoredAgentResult> {
-    const apiKey = process.env.OPENAI_API_KEY;
+  async tailor(input: TailorInput): Promise<AiTailorResult> {
+    const response = await this.llmService.invokeStructured(
+      'tailor',
+      TAILOR_SYSTEM_PROMPT,
+      buildTailorUserPrompt(input),
+      tailorOutputSchema,
+      { promptVersion: TAILOR_PROMPT_VERSION, schemaName: 'resume_edits' },
+    );
 
-    if (!apiKey) {
-      this.logger.warn(
-        'OPENAI_API_KEY not found. Tailoring resume using deterministic heuristic engine.',
+    const guardContext: GuardContext = {
+      confirmedSkillList: input.confirmedSkillList,
+      facts: input.facts,
+      jobRequirements: input.jobRequirements,
+      rejectedSkillList: input.rejectedSkillList,
+      resultList: input.resultList,
+      serialized: input.serialized,
+    };
+
+    const { acceptedList, rejectedCountByRule } = this.checkEdits(response.data, guardContext);
+    const tailoredResumeData = this.tailorTool.deepClone(input.resumeData);
+    const appliedEditList = acceptedList.filter((edit) => this.applyEdit(tailoredResumeData, edit));
+
+    const skillPlan = this.applySkillPlan(
+      tailoredResumeData,
+      response.data.skillRenames ?? [],
+      input,
+    );
+
+    // Only rules that stop added facts are reported to the user; a bad item id or a
+    // length problem is not "adding details", so it is only logged.
+    const rejectedCount = Object.entries(rejectedCountByRule)
+      .filter(([rule]) => FACT_GUARD_RULE_LIST.includes(rule as GuardRule))
+      .reduce((sum, [, count]) => sum + (count ?? 0), 0);
+    const notAppliedCount = acceptedList.length - appliedEditList.length;
+    this.logger.log(
+      `Tailor edits: ${appliedEditList.length} applied, rejected by guard ${JSON.stringify(rejectedCountByRule)}, ${notAppliedCount} not applied.`,
+    );
+
+    const warnings: string[] = [];
+    if (rejectedCount > 0) {
+      warnings.push(
+        rejectedCount === 1
+          ? '1 suggested edit was not used because it added details that are not in your resume (for example a new number, tool or job level). The original text was kept.'
+          : `${rejectedCount} suggested edits were not used because they added details that are not in your resume (for example new numbers, tools or job levels). The original text was kept.`,
       );
-      return this.tailorTool.tailorDeterministically(
-        originalResumeData,
-        jobDescription,
-        confirmedSkills,
-        rejectedSkills,
+    }
+    if (input.confirmedSkillList.length > 0 && !skillPlan.hasSkillsSection) {
+      warnings.push(
+        'Your resume has no Skills section, so your confirmed skills could not be added. Add a Skills section in the builder.',
       );
     }
 
-    try {
-      this.logger.log(
-        `Invoking AI Resume Tailoring Agent for job description (${jobDescription.length} chars)`,
-      );
-
-      const model = new ChatOpenAI({
-        modelName: process.env.OPENAI_MODEL || 'gpt-4o-mini',
-        temperature: 0.2,
-        openAIApiKey: apiKey,
-      });
-
-      const structuredLlm = model.withStructuredOutput(resumeTailorZodSchema, {
-        name: 'tailored_resume_generation',
-        method: 'functionCalling',
-      });
-
-      const allMatchedKeywords = Array.from(
-        new Set([
-          ...(atsContext.matchedSkills || []),
-          ...(atsContext.matchedKeywords || []),
-        ]),
-      );
-      const allMissingKeywords = Array.from(
-        new Set([
-          ...(atsContext.missingSkills || []),
-          ...(atsContext.missingKeywords || []),
-        ]),
-      );
-
-      const userPrompt = buildResumeTailorUserPrompt(
-        JSON.stringify(originalResumeData, null, 2),
-        jobDescription,
-        allMatchedKeywords,
-        allMissingKeywords,
-        confirmedSkills,
-      );
-
-      const result = (await structuredLlm.invoke([
-        new SystemMessage(RESUME_TAILOR_SYSTEM_PROMPT),
-        new HumanMessage(userPrompt),
-      ])) as ResumeTailorLlmOutput;
-
-      if (!result || !result.changes) {
-        throw new Error('LLM returned an invalid tailoring payload');
-      }
-
-      // Merge AI outputs safely into a deep copy of original data
-      const tailoredResumeData = this.tailorTool.deepClone(originalResumeData);
-      const sections = tailoredResumeData.sections || {};
-      const sectionOrder: string[] = Array.isArray(tailoredResumeData.sectionOrder)
-        ? tailoredResumeData.sectionOrder
-        : Object.keys(sections);
-
-      // 0. Merge tailoredJobTitle if available
-      let headlineChanged = false;
-      let previousHeadline = '';
-      if (result.tailoredJobTitle && result.tailoredJobTitle.trim()) {
-        for (const secId of sectionOrder) {
-          const section = sections[secId];
-          if (section?.type === 'basic' && section.data) {
-            previousHeadline = section.data.jobTitle || '';
-            section.data.jobTitle = result.tailoredJobTitle.trim();
-            headlineChanged = true;
-          }
-        }
-      }
-
-      // 1. Merge summary if available
-      if (result.tailoredSummary) {
-        for (const secId of sectionOrder) {
-          const section = sections[secId];
-          if (section?.type === 'summary' && section.data) {
-            section.data.text = result.tailoredSummary.trim();
-          }
-        }
-      }
-
-      // 2. Merge experience bullets by entry id ONLY.
-      // Matching by company, role or array position can put one job's bullets on another
-      // job (e.g. two jobs with the same role title). If the id does not match, the entry
-      // keeps its original bullets.
-      const appliedEntryIdSet = new Set<string>();
-      if (Array.isArray(result.experienceBullets)) {
-        const bulletsById = this.buildBulletsByIdMap(result.experienceBullets);
-
-        for (const secId of sectionOrder) {
-          const section = sections[secId];
-          if (section?.type === 'experience' && Array.isArray(section.data?.entries)) {
-            section.data.entries.forEach((entry: any) => {
-              if (entry?.id && bulletsById.has(entry.id)) {
-                entry.bullets = bulletsById.get(entry.id)!;
-                appliedEntryIdSet.add(entry.id);
-              }
-            });
-          }
-        }
-      }
-
-      // 3. Merge project / custom bullets by entry id ONLY (same reason as above).
-      if (Array.isArray(result.projectBullets) && result.projectBullets.length > 0) {
-        const projectBulletsById = this.buildBulletsByIdMap(result.projectBullets);
-
-        for (const secId of sectionOrder) {
-          const section = sections[secId];
-          if (
-            (section?.type === 'custom' || section?.type === 'projects') &&
-            Array.isArray(section.data?.entries)
-          ) {
-            section.data.entries.forEach((entry: any) => {
-              if (entry?.id && projectBulletsById.has(entry.id)) {
-                entry.bullets = projectBulletsById.get(entry.id)!;
-                appliedEntryIdSet.add(entry.id);
-              }
-            });
-          }
-        }
-      }
-
-      // Count AI entries that had new bullets but no matching id. Their resume entries
-      // keep the original bullets; tell the user instead of failing silently.
-      const agentWarnings: string[] = [];
-      const proposedEntryList = [
-        ...(result.experienceBullets || []),
-        ...(result.projectBullets || []),
-      ].filter((item) => Array.isArray(item?.bullets) && item.bullets.length > 0);
-      const skippedEntryCount = proposedEntryList.filter(
-        (item) => !item.id || !appliedEntryIdSet.has(item.id.trim()),
-      ).length;
-      this.logger.log(
-        `Tailor bullet merge: ${appliedEntryIdSet.size} entries updated, ${skippedEntryCount} skipped (no matching id).`,
-      );
-      if (skippedEntryCount > 0) {
-        agentWarnings.push(
-          `${skippedEntryCount} ${skippedEntryCount === 1 ? 'entry was' : 'entries were'} not updated because the AI could not match ${skippedEntryCount === 1 ? 'it' : 'them'} to your resume. ${skippedEntryCount === 1 ? 'It keeps' : 'They keep'} the original text.`,
-        );
-      }
-
-      // Collect all candidate original skills from all sections
-      const allOriginalSkills: string[] = [];
-      Object.values(originalResumeData.sections || {}).forEach((sec: any) => {
-        if (sec?.type === 'skills' && Array.isArray(sec.data?.items)) {
-          allOriginalSkills.push(...sec.data.items);
-        }
-        if (sec?.type === 'projects' && Array.isArray(sec.data?.entries)) {
-          sec.data.entries.forEach((p: any) => {
-            if (Array.isArray(p.technologies)) {
-              allOriginalSkills.push(...p.technologies);
-            }
-          });
-        }
-      });
-      const allKnownCandidateSkills = [...allOriginalSkills, ...confirmedSkills];
-
-      // 3. Merge skills safely: candidate skills (including recognized synonyms) + confirmed skills only
-      if (Array.isArray(result.tailoredSkills) && result.tailoredSkills.length > 0) {
-        for (const secId of sectionOrder) {
-          const section = sections[secId];
-          if (section?.type === 'skills' && section.data) {
-            // Guarantee factual check: only allow skills that were either in original, confirmed, or equivalent aliases
-            const originalSkills = new Set<string>();
-            const origSec = originalResumeData.sections?.[secId];
-            if (Array.isArray(origSec?.data?.items)) {
-              origSec.data.items.forEach((s: string) => originalSkills.add(s.toLowerCase()));
-            }
-            const confirmedLower = new Set(confirmedSkills.map((s) => s.toLowerCase()));
-
-            const verifiedSkills: string[] = [];
-            result.tailoredSkills.forEach((skill) => {
-              const lower = skill.toLowerCase();
-              if (
-                originalSkills.has(lower) ||
-                confirmedLower.has(lower) ||
-                isSkillCoveredByCandidate(skill, allKnownCandidateSkills)
-              ) {
-                verifiedSkills.push(skill);
-              }
-            });
-
-            // Make sure all confirmedSkills are present
-            confirmedSkills.forEach((cs) => {
-              if (!verifiedSkills.some((vs) => vs.toLowerCase() === cs.toLowerCase())) {
-                verifiedSkills.push(cs);
-              }
-            });
-
-            // The AI may only reorder or rename skills, never drop them. Any original
-            // skill it left out goes back at the end of the list.
-            const originalItems: string[] = Array.isArray(origSec?.data?.items)
-              ? origSec.data.items
-              : [];
-            originalItems.forEach((orig) => {
-              if (!isSkillCoveredByCandidate(orig, verifiedSkills)) {
-                verifiedSkills.push(orig);
-              }
-            });
-
-            section.data.items = verifiedSkills.length > 0 ? verifiedSkills : section.data.items;
-          }
-        }
-      }
-
-      // 4. Map suggested skills (strictly exclude any skill the candidate already possesses or has alias of)
-      const rejectedSet = new Set(rejectedSkills.map((s) => s.toLowerCase()));
-      const confirmedSet = new Set(confirmedSkills.map((s) => s.toLowerCase()));
-
-      const totalEstimatedSkills = Math.max(
-        10,
-        (atsContext.matchedSkills?.length || 0) + (atsContext.missingSkills?.length || 0),
-      );
-
-      const suggestedSkills: SuggestedSkillItem[] = (result.suggestedSkills || [])
-        .filter((sk) => {
-          if (!sk?.name || !sk.name.trim()) return false;
-          const nameLower = sk.name.toLowerCase().trim();
-          if (confirmedSet.has(nameLower)) return false;
-          if (isSkillCoveredByCandidate(sk.name, allKnownCandidateSkills)) return false;
-          return true;
-        })
-        .map((sk) => {
-          const scoreImpact = this.analyzerTool.calculateSkillMarginalImpact(
-            sk.name.trim(),
-            totalEstimatedSkills,
-            jobDescription,
-          );
-          return {
-            name: sk.name.trim(),
-            reason: sk.reason || 'Mentioned in job description as a desired capability',
-            relevance: sk.relevance || 'medium',
-            scoreImpact,
-            status: rejectedSet.has(sk.name.toLowerCase().trim()) ? 'rejected' : 'pending',
-          };
-        });
-
-      // Supplement from ATS context missing skills & keywords so candidate has complete gap visibility
-      const allContextMissing = [
-        ...(atsContext.missingSkills || []),
-        ...(atsContext.missingKeywords || []),
-      ];
-      for (const missingItem of allContextMissing) {
-        if (!missingItem || !missingItem.trim()) continue;
-        const norm = missingItem.toLowerCase().trim();
-        if (
-          !confirmedSet.has(norm) &&
-          !isSkillCoveredByCandidate(missingItem, allKnownCandidateSkills) &&
-          !suggestedSkills.some((s) => s.name.toLowerCase() === norm)
-        ) {
-          const scoreImpact = this.analyzerTool.calculateSkillMarginalImpact(
-            missingItem.trim(),
-            totalEstimatedSkills,
-            jobDescription,
-          );
-          suggestedSkills.push({
-            name: missingItem.trim(),
-            reason: 'Identified as a desired competency from target job description',
-            relevance: 'high',
-            scoreImpact,
-            status: rejectedSet.has(norm) ? 'rejected' : 'pending',
-          });
-        }
-      }
-
-      // Keep only change items with real content. No placeholder text is invented.
-      const mapChanges = (items?: any[]): TailorChangeItem[] => {
-        if (!Array.isArray(items)) return [];
-        return items
-          .map((item) =>
-            typeof item === 'string'
-              ? { title: '', description: item.trim(), impact: '' }
-              : {
-                  title: String(item?.title || '').trim(),
-                  description: String(item?.description || '').trim(),
-                  impact: String(item?.impact || '').trim(),
-                },
-          )
-          .filter((item) => item.description.length > 0)
-          .map((item) => ({
-            ...item,
-            title: item.title || 'Update',
-          }));
-      };
-
-      const summaryChanges = mapChanges(result.changes?.summary);
-      if (headlineChanged && result.tailoredJobTitle) {
-        summaryChanges.unshift({
-          title: 'Professional headline updated',
-          description: `Changed your headline from "${previousHeadline || '(empty)'}" to "${result.tailoredJobTitle.trim()}".`,
-          impact: 'Uses the wording of the target role so your headline is easier to match.',
-        });
-      }
-
-      const skillChanges = mapChanges(result.changes?.skills);
-      if (confirmedSkills.length > 0) {
-        // The frontend relies on the word "confirmed" in this title to know that the
-        // user's confirmed skills have already been added.
-        skillChanges.unshift({
-          title: 'User-confirmed skills added',
-          description: `Added the skills you confirmed: ${confirmedSkills.join(', ')}.`,
-          impact: 'These job requirements now appear in your skills section.',
-        });
-      }
-
-      return {
-        tailoredResumeData,
-        changes: {
-          summary: summaryChanges,
-          experience: mapChanges(result.changes?.experience),
-          projects: mapChanges(result.changes?.projects),
-          keywords: mapChanges(result.changes?.keywords),
-          skills: skillChanges,
-        },
-        suggestedSkills,
-        warnings: agentWarnings,
-      };
-    } catch (error) {
-      this.logger.error(
-        `AI Resume Tailoring failed: ${error instanceof Error ? error.message : 'Unknown error'}. Falling back to deterministic tailoring.`,
-      );
-      return this.tailorTool.tailorDeterministically(
-        originalResumeData,
-        jobDescription,
-        confirmedSkills,
-        rejectedSkills,
-      );
-    }
+    return {
+      appliedEditList,
+      changes: this.buildChanges(appliedEditList, skillPlan, input),
+      promptVersion: TAILOR_PROMPT_VERSION,
+      rejectedCountByRule,
+      tailoredResumeData,
+      warnings,
+    };
   }
 
   /**
-   * Builds a map of entry id -> new bullets from the AI output. Items without an id
-   * or without bullets are ignored, so those entries keep their original bullets.
+   * Rule-based tailoring (no AI): only skills are changed (confirmed skills added, job
+   * skills first). Used when no API key is set or the heuristic fallback is allowed.
    */
-  private buildBulletsByIdMap(
-    itemList: Array<{ id?: string; bullets?: string[] }>,
-  ): Map<string, string[]> {
-    const bulletsById = new Map<string, string[]>();
-    itemList.forEach((item) => {
-      const id = item?.id?.trim();
-      const bullets = Array.isArray(item?.bullets)
-        ? item.bullets.map((b) => String(b).trim()).filter(Boolean)
+  tailorWithHeuristic(
+    resumeData: Record<string, any>,
+    jobDescription: string,
+    confirmedSkillList: string[],
+    rejectedSkillList: string[],
+  ): DeterministicTailorResult {
+    return this.tailorTool.tailorDeterministically(
+      resumeData,
+      jobDescription,
+      confirmedSkillList,
+      rejectedSkillList,
+    );
+  }
+
+  private checkEdits(
+    output: TailorOutput,
+    context: GuardContext,
+  ): { acceptedList: AppliedEdit[]; rejectedCountByRule: Partial<Record<GuardRule, number>> } {
+    const validRequirementIdSet = new Set(context.jobRequirements.requirementList.map((r) => r.id));
+    const seenItemIdSet = new Set<string>();
+    const acceptedList: AppliedEdit[] = [];
+    const rejectedCountByRule: Partial<Record<GuardRule, number>> = {};
+
+    for (const edit of output.edits ?? []) {
+      const itemId = (edit.itemId ?? '').trim();
+      // One edit per item: the first one wins.
+      if (seenItemIdSet.has(itemId)) {
+        continue;
+      }
+      seenItemIdSet.add(itemId);
+
+      const verdict = checkTailorEdit(
+        {
+          itemId,
+          newText: edit.newText ?? '',
+          reason: edit.reason ?? '',
+          requirementIds: edit.requirementIds ?? [],
+        },
+        context,
+      );
+      if (!verdict.isAccepted || !verdict.line || !verdict.text) {
+        const rule = verdict.rule ?? 'item';
+        rejectedCountByRule[rule] = (rejectedCountByRule[rule] ?? 0) + 1;
+        continue;
+      }
+      acceptedList.push({
+        after: verdict.text,
+        before: verdict.line.text,
+        itemId,
+        line: verdict.line,
+        reason: (edit.reason ?? '').trim(),
+        requirementIdList: Array.from(
+          new Set((edit.requirementIds ?? []).map((id) => id.trim()).filter((id) => validRequirementIdSet.has(id))),
+        ),
+      });
+    }
+    return { acceptedList, rejectedCountByRule };
+  }
+
+  /**
+   * Writes one edit into the resume copy, using the line's location. For bullets the
+   * entry is found by its index AND checked by its id, so an edit can never land on
+   * another job. Returns false when the place no longer exists.
+   */
+  private applyEdit(resumeData: Record<string, any>, edit: AppliedEdit): boolean {
+    const { location, kind } = edit.line;
+    const section = resumeData.sections?.[location.sectionId];
+    if (!section?.data) {
+      return false;
+    }
+
+    if (kind === 'title') {
+      section.data.jobTitle = edit.after;
+      return true;
+    }
+    if (kind === 'summary') {
+      section.data.text = edit.after;
+      return true;
+    }
+
+    const entryList: any[] = Array.isArray(section.data.entries) ? section.data.entries : [];
+    const entry = location.entryIndex !== undefined ? entryList[location.entryIndex] : undefined;
+    const bulletIndex = location.bulletIndex;
+    if (
+      !entry ||
+      entry.id !== location.entryId ||
+      bulletIndex === undefined ||
+      !Array.isArray(entry.bullets) ||
+      typeof entry.bullets[bulletIndex] !== 'string'
+    ) {
+      return false;
+    }
+    entry.bullets[bulletIndex] = edit.after;
+    return true;
+  }
+
+  /**
+   * Skills, done in code:
+   * 1. apply allowed renames (strict equivalent, or names of the same requirement);
+   * 2. add confirmed skills that are not already covered to the first skills section;
+   * 3. order each section: must-have matches first, then nice-to-have, then the rest
+   *    (stable; items never move between sections).
+   */
+  private applySkillPlan(
+    resumeData: Record<string, any>,
+    renameList: TailorOutput['skillRenames'],
+    input: TailorInput,
+  ): SkillPlanResult {
+    const sections: Record<string, any> = resumeData.sections || {};
+    const sectionOrder: string[] = Array.isArray(resumeData.sectionOrder)
+      ? resumeData.sectionOrder
+      : Object.keys(sections);
+    const skillSectionList = sectionOrder
+      .map((id) => sections[id])
+      .filter((section) => section?.type === 'skills' && section.visible !== false && section.data);
+
+    const result: SkillPlanResult = {
+      addedList: [],
+      hasSkillsSection: skillSectionList.length > 0,
+      isReordered: false,
+      renameList: [],
+    };
+    if (skillSectionList.length === 0) {
+      return result;
+    }
+    skillSectionList.forEach((section) => {
+      section.data.items = Array.isArray(section.data.items)
+        ? section.data.items.filter((item: unknown) => typeof item === 'string' && item.trim())
         : [];
-      if (id && bullets.length > 0) {
-        bulletsById.set(id, bullets);
+    });
+
+    // 1. Renames.
+    for (const rename of renameList ?? []) {
+      const from = (rename.from ?? '').trim();
+      const to = (rename.to ?? '').trim();
+      if (!isSkillRenameAllowed(from, to, rename.requirementId ?? null, input)) {
+        continue;
+      }
+      for (const section of skillSectionList) {
+        const itemList: string[] = section.data.items;
+        const index = itemList.findIndex((item) => normalizeForMatch(item) === normalizeForMatch(from));
+        const isDuplicate = itemList.some((item) => normalizeForMatch(item) === normalizeForMatch(to));
+        if (index >= 0 && !isDuplicate) {
+          result.renameList.push({ from: itemList[index], to });
+          itemList[index] = to;
+          break;
+        }
+      }
+    }
+
+    // 2. Confirmed skills.
+    const allItemList = (): string[] => skillSectionList.flatMap((section) => section.data.items as string[]);
+    input.confirmedSkillList.forEach((skill) => {
+      if (!isSkillCoveredByCandidate(skill, allItemList())) {
+        skillSectionList[0].data.items.push(skill);
+        result.addedList.push(skill);
       }
     });
-    return bulletsById;
+
+    // 3. Order by requirement importance.
+    const rankOf = (item: string): number => {
+      const requirement = input.jobRequirements.requirementList.find((r) =>
+        [r.name, ...r.aliasList].some(
+          (name) => areSkillsEquivalent(name, item) || isSkillCoveredByCandidate(name, [item]),
+        ),
+      );
+      if (!requirement) {
+        return 2;
+      }
+      return requirement.importance === 'must_have' ? 0 : 1;
+    };
+    skillSectionList.forEach((section) => {
+      const itemList: string[] = section.data.items;
+      const sorted = itemList
+        .map((item, index) => ({ index, item, rank: rankOf(item) }))
+        .sort((a, b) => a.rank - b.rank || a.index - b.index)
+        .map((entry) => entry.item);
+      if (sorted.some((item, index) => item !== itemList[index])) {
+        result.isReordered = true;
+      }
+      section.data.items = sorted;
+    });
+
+    return result;
   }
+
+  /**
+   * Change list built from what really changed, never from AI-written summaries.
+   */
+  private buildChanges(
+    appliedEditList: AppliedEdit[],
+    skillPlan: SkillPlanResult,
+    input: TailorInput,
+  ): TailoredChangesGroupDto {
+    const requirementById = new Map<string, JobRequirement>(
+      input.jobRequirements.requirementList.map((r) => [r.id, r]),
+    );
+    const changes: TailoredChangesGroupDto = {
+      experience: [],
+      keywords: [],
+      projects: [],
+      skills: [],
+      summary: [],
+    };
+
+    appliedEditList.forEach((edit) => {
+      const helpedNameList = edit.requirementIdList
+        .map((id) => requirementById.get(id)?.name)
+        .filter((name): name is string => Boolean(name));
+      const item: TailorChangeItem = {
+        description: `"${shorten(edit.before)}" → "${shorten(edit.after)}"`,
+        impact: helpedNameList.length > 0 ? `Helps: ${helpedNameList.join(', ')}` : edit.reason,
+        title: this.changeTitle(edit, input.resumeData),
+      };
+      if (edit.line.kind === 'title' || edit.line.kind === 'summary') {
+        changes.summary.push(item);
+      } else if (edit.itemId.startsWith('EXP')) {
+        changes.experience.push(item);
+      } else {
+        changes.projects!.push(item);
+      }
+    });
+
+    if (skillPlan.renameList.length > 0) {
+      changes.skills.push({
+        description: skillPlan.renameList.map((r) => `"${r.from}" → "${r.to}"`).join(', '),
+        impact: 'Uses the same name as the job description.',
+        title: 'Skill names matched to the job',
+      });
+    }
+    if (skillPlan.isReordered) {
+      changes.skills.push({
+        description: 'Skills this job asks for are now listed first.',
+        impact: '',
+        title: 'Skills reordered',
+      });
+    }
+    if (input.confirmedSkillList.length > 0 && skillPlan.hasSkillsSection) {
+      // The frontend relies on the word "confirmed" in this title to know that the
+      // user's confirmed skills have already been added.
+      changes.skills.unshift({
+        description:
+          skillPlan.addedList.length > 0
+            ? `Added the skills you confirmed: ${skillPlan.addedList.join(', ')}.`
+            : 'The skills you confirmed were already in your skills list.',
+        impact: 'These job requirements now appear in your skills section.',
+        title: 'User-confirmed skills added',
+      });
+    }
+
+    return changes;
+  }
+
+  /** "Professional headline", "Summary", or "Bullet 2 · Acme Corp". */
+  private changeTitle(edit: AppliedEdit, resumeData: Record<string, any>): string {
+    if (edit.line.kind === 'title') {
+      return 'Professional headline updated';
+    }
+    if (edit.line.kind === 'summary') {
+      return 'Summary rewritten';
+    }
+    const { entryIndex, sectionId, bulletIndex } = edit.line.location;
+    const section = resumeData.sections?.[sectionId];
+    const entry = entryIndex !== undefined ? section?.data?.entries?.[entryIndex] : undefined;
+    const label = [entry?.company, entry?.role, entry?.name, entry?.heading, section?.title]
+      .map((value) => (typeof value === 'string' ? value.trim() : ''))
+      .find(Boolean);
+    const bulletLabel = `Bullet ${(bulletIndex ?? 0) + 1}`;
+    return label ? `${bulletLabel} · ${label}` : bulletLabel;
+  }
+}
+
+function shorten(text: string): string {
+  return text.length > MAX_CHANGE_TEXT_CHARS ? `${text.slice(0, MAX_CHANGE_TEXT_CHARS - 1).trimEnd()}…` : text;
 }

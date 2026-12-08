@@ -11,28 +11,37 @@ import { Repository } from 'typeorm';
 
 import { AiUnavailableException } from '../../../shared/ai/ai-unavailable.exception';
 import { LlmService } from '../../../shared/ai/llm.service';
+import { prepareJobDescription } from '../../../shared/ai/prompt-input.util';
 import { User } from '../../users/entities/user.entity';
 import { Resume } from '../../resumes/entities/resume.entity';
 import { AtsEvaluation } from '../entities/ats-evaluation.entity';
 import { AtsAnalyzerTool } from '../agent/tools/ats-analyzer.tool';
 import { AtsAnalysisData, AtsCheckAgent } from '../agent/ats-check.agent';
 import { JdParserAgent } from '../agent/jd-parser.agent';
-import { ResumeTailorAgent } from '../agent/resume-tailor.agent';
+import { AiTailorResult, ResumeTailorAgent } from '../agent/resume-tailor.agent';
 import { AtsRequirementView, AtsScoreResponseDto } from '../models/ats-score-response.dto';
 import { CheckAtsScoreDto } from '../models/check-ats-score.dto';
 import {
   JobRequirements,
   RequirementResult,
+  SKILL_CATEGORY_LIST,
   ScoreBreakdown,
+  SeniorityFit,
 } from '../models/job-requirements.interface';
 import {
   ApplyTailoredResumeDto,
+  SuggestedSkillItem,
   TailorResumeDto,
+  TailoredChangesGroupDto,
   TailoredResumeResponseDto,
 } from '../models/resume-tailor.dto';
-import { computeExperienceFacts } from '../utils/experience-calculator';
-import { serializeResume } from '../utils/resume-serializer';
-import { ScoreCalculatorService } from './score-calculator.service';
+import { ATS_ASSESS_PROMPT_VERSION } from '../prompt/ats-check.prompt';
+import { JD_PARSER_PROMPT_VERSION } from '../prompt/jd-parser.prompt';
+import { ExperienceFacts, computeExperienceFacts } from '../utils/experience-calculator';
+import { SerializedResume, serializeResume } from '../utils/resume-serializer';
+import { areSkillsEquivalent, isSkillCoveredByCandidate } from '../utils/skill-aliases';
+import { isQuoteInText } from '../utils/text-match.util';
+import { SCORING_VERSION, ScoreCalculatorService, ScoreInput } from './score-calculator.service';
 
 /**
  * Full result of scoring one resume against one job description.
@@ -44,11 +53,28 @@ export interface ResumeEvaluation extends AtsAnalysisData {
   requirementResults: RequirementResult[] | null;
   scoreBreakdown: ScoreBreakdown | null;
   scoringVersion: string;
+  /** Seniority fit used in the score (AI engine only). */
+  seniorityFit: SeniorityFit | null;
+  warnings: string[];
+}
+
+/** Result of one tailoring run: both evaluations come from the same engine. */
+interface TailorOutcome {
+  changes: TailoredChangesGroupDto;
+  originalEvaluation: ResumeEvaluation;
+  suggestedSkills: SuggestedSkillItem[];
+  tailoredEvaluation: ResumeEvaluation;
+  tailoredResumeData: Record<string, any>;
   warnings: string[];
 }
 
 const HEURISTIC_WARNING =
   'The AI scorer was not available, so this score comes from the basic keyword checker and may be less accurate.';
+
+const TRUNCATED_JD_WARNING =
+  'Your job description was very long, so only its first part was used for this check.';
+
+const MAX_SUGGESTION_REASON_CHARS = 160;
 
 /**
  * Service orchestrating ATS resume compatibility evaluations,
@@ -56,9 +82,6 @@ const HEURISTIC_WARNING =
  */
 @Injectable()
 export class AtsScoreService {
-  /** A score drop this big or bigger is reported to the user; smaller drops can be AI noise. */
-  private static readonly SCORE_DROP_WARNING_POINTS = 3;
-
   private readonly logger = new Logger(AtsScoreService.name);
 
   constructor(
@@ -129,13 +152,6 @@ export class AtsScoreService {
       serialized,
     });
 
-    const warnings: string[] = [];
-    if (jobRequirements.isTruncated) {
-      warnings.push(
-        'Your job description was very long, so only its first part was used for this check.',
-      );
-    }
-
     return {
       engine: 'ai',
       improvements: assessment.improvementList,
@@ -151,9 +167,10 @@ export class AtsScoreService {
       score: scoreResult.score,
       scoreBreakdown: scoreResult.breakdown,
       scoringVersion: scoreResult.breakdown.scoringVersion,
+      seniorityFit: assessment.seniorityFit,
       strengths: assessment.strengthList,
       summary: assessment.summary,
-      warnings,
+      warnings: jobRequirements.isTruncated ? [TRUNCATED_JD_WARNING] : [],
     };
   }
 
@@ -178,6 +195,7 @@ export class AtsScoreService {
       requirementResults: null,
       scoreBreakdown: null,
       scoringVersion: 'heuristic',
+      seniorityFit: null,
       warnings: [HEURISTIC_WARNING],
     };
   }
@@ -505,7 +523,11 @@ export class AtsScoreService {
 
   /**
    * Generates a tailored version of a candidate's resume for a specific job description.
-   * Compares ATS scores before and after tailoring and enforces factual integrity.
+   *
+   * AI engine: baseline (reused from the linked ATS check when still valid, else
+   * scored now) -> tailor agent (checked edits) -> targeted rescore -> suggested skills
+   * with real what-if impact. Heuristic engine: skills-only tailoring, both versions
+   * scored by the keyword checker. Both scores always come from the same engine.
    */
   async tailorResume(
     user: User,
@@ -529,11 +551,10 @@ export class AtsScoreService {
     // The evaluation id is written onto the saved resume, so it must belong to this user.
     // Another user's evaluation -> 403. A deleted/missing evaluation is not an error for
     // tailoring (the user may have removed it from history): we just don't link it.
-    let linkedEvaluationId: string | null = null;
+    let linkedEvaluation: AtsEvaluation | null = null;
     if (dto.atsEvaluationId) {
       try {
-        const linkedEvaluation = await this.getEvaluationById(user, dto.atsEvaluationId);
-        linkedEvaluationId = linkedEvaluation.id;
+        linkedEvaluation = await this.getEvaluationById(user, dto.atsEvaluationId);
       } catch (error) {
         if (!(error instanceof NotFoundException)) {
           throw error;
@@ -543,93 +564,52 @@ export class AtsScoreService {
         );
       }
     }
+    const linkedEvaluationId = linkedEvaluation?.id ?? null;
 
     this.logger.log(
       `Starting resume tailoring for "${resume.name}" (${resume.id}) by User ID: ${user.id}`,
     );
 
-    // 1. Baseline: score the original resume. The parsed JD is cached, so the tailored
-    // resume below is scored against exactly the same requirement list.
-    let originalAnalysis = await this.evaluateResume(resume.data, dto.jobDescription, {
-      name: resume.name,
-      position: resume.position,
-    });
+    const confirmedSkillList = this.cleanSkillList(dto.confirmedSkills);
+    const rejectedSkillList = this.cleanSkillList(dto.rejectedSkills);
 
-    // 2. Invoke Resume Tailoring Agent with full matched and missing context
-    const allMatchedForTailoring = Array.from(
-      new Set([
-        ...(originalAnalysis.matchedSkills || []),
-        ...(originalAnalysis.matchedKeywords || []),
-      ]),
-    );
-    const allMissingForTailoring = Array.from(
-      new Set([
-        ...(originalAnalysis.missingSkills || []),
-        ...(originalAnalysis.missingKeywords || []),
-      ]),
-    );
-
-    const tailoredAgentResult = await this.resumeTailorAgent.tailorResume(
-      resume.data,
-      dto.jobDescription,
-      {
-        matchedKeywords: allMatchedForTailoring,
-        missingKeywords: allMissingForTailoring,
-        matchedSkills: originalAnalysis.matchedSkills,
-        missingSkills: originalAnalysis.missingSkills,
-      },
-      dto.confirmedSkills || [],
-      dto.rejectedSkills || [],
-    );
-
-    // 3. Score the tailored resume against the SAME job description
-    let tailoredPosition = resume.position;
-    const basicSection = Object.values(
-      tailoredAgentResult.tailoredResumeData?.sections || {},
-    ).find((sec: any) => sec?.type === 'basic');
-    if ((basicSection as any)?.data?.jobTitle) {
-      tailoredPosition = (basicSection as any).data.jobTitle;
+    let outcome: TailorOutcome;
+    if (!this.llmService.isAvailable()) {
+      outcome = this.tailorWithHeuristic(resume, dto.jobDescription, confirmedSkillList, rejectedSkillList);
+    } else {
+      try {
+        outcome = await this.tailorWithAi(
+          resume,
+          dto.jobDescription,
+          linkedEvaluation,
+          confirmedSkillList,
+          rejectedSkillList,
+        );
+      } catch (error) {
+        if (error instanceof AiUnavailableException && this.llmService.isHeuristicFallbackAllowed()) {
+          this.logger.warn('AI tailoring failed; using the heuristic engine (fallback allowed).');
+          outcome = this.tailorWithHeuristic(resume, dto.jobDescription, confirmedSkillList, rejectedSkillList);
+        } else {
+          throw error;
+        }
+      }
     }
 
-    let tailoredAnalysis = await this.evaluateResume(
-      tailoredAgentResult.tailoredResumeData,
-      dto.jobDescription,
-      { name: resume.name, position: tailoredPosition },
-    );
-
-    // Scores from different engines (AI vs heuristic) cannot be compared. If one of the
-    // two evaluations fell back, score BOTH resumes with the heuristic so the difference is real.
-    if (originalAnalysis.engine !== tailoredAnalysis.engine) {
-      this.logger.warn(
-        `Score engines differ for resume ${resume.id} (original: ${originalAnalysis.engine}, tailored: ${tailoredAnalysis.engine}). Re-scoring both with the heuristic engine.`,
-      );
-      originalAnalysis = this.evaluateWithHeuristic(resume.data, dto.jobDescription, {
-        name: resume.name,
-        position: resume.position,
-      });
-      tailoredAnalysis = this.evaluateWithHeuristic(
-        tailoredAgentResult.tailoredResumeData,
-        dto.jobDescription,
-        { name: resume.name, position: tailoredPosition },
-      );
-    }
-    const warnings: string[] = [...tailoredAnalysis.warnings];
+    const { originalEvaluation, tailoredEvaluation } = outcome;
+    const tailoredPosition = this.getHeadline(outcome.tailoredResumeData) || resume.position;
 
     // Report the real score of the tailored resume. It can be lower than or equal to the
     // original score; hiding that would mislead the user.
-    const originalScore = originalAnalysis.score;
-    const tailoredScore = Math.max(0, Math.min(100, tailoredAnalysis.score));
+    const originalScore = originalEvaluation.score;
+    const tailoredScore = Math.max(0, Math.min(100, tailoredEvaluation.score));
     const tailoredRank = this.analyzerTool.getRankFromScore(tailoredScore);
     const scoreDifference = tailoredScore - originalScore;
-    // The two scores come from separate AI calls, so a drop of 1-2 points can be noise.
-    // Only warn when the drop is clearly larger than that.
-    if (scoreDifference <= -AtsScoreService.SCORE_DROP_WARNING_POINTS) {
+
+    const warnings: string[] = [...tailoredEvaluation.warnings, ...outcome.warnings];
+    if (scoreDifference < 0) {
       warnings.push(
         'The tailored version scored lower than your original resume. Review the changes before using it.',
       );
-    }
-    if (tailoredAgentResult.warnings?.length) {
-      warnings.push(...tailoredAgentResult.warnings);
     }
 
     // Persist or update the tailored resume in the resumes table
@@ -641,7 +621,7 @@ export class AtsScoreService {
         where: { id: dto.tailoredResumeId, user_id: user.id },
       });
       if (existing) {
-        existing.data = tailoredAgentResult.tailoredResumeData;
+        existing.data = outcome.tailoredResumeData;
         existing.position = tailoredPosition;
         if (linkedEvaluationId) {
           existing.ats_evaluation_id = linkedEvaluationId;
@@ -657,7 +637,7 @@ export class AtsScoreService {
           user_id: user.id,
           name: `${resume.name} (Tailored)`,
           position: tailoredPosition,
-          data: tailoredAgentResult.tailoredResumeData,
+          data: outcome.tailoredResumeData,
           resume_type: 'tailored',
           parent_resume_id: resume.id,
           ats_evaluation_id: linkedEvaluationId,
@@ -673,7 +653,7 @@ export class AtsScoreService {
         user_id: user.id,
         name: `${resume.name} (Tailored)`,
         position: tailoredPosition,
-        data: tailoredAgentResult.tailoredResumeData,
+        data: outcome.tailoredResumeData,
         resume_type: 'tailored',
         parent_resume_id: resume.id,
         ats_evaluation_id: linkedEvaluationId,
@@ -691,19 +671,19 @@ export class AtsScoreService {
       tailoredRank,
       scoreDifference,
       originalResumeData: resume.data,
-      tailoredResumeData: tailoredAgentResult.tailoredResumeData,
-      changes: tailoredAgentResult.changes,
-      suggestedSkills: tailoredAgentResult.suggestedSkills,
+      tailoredResumeData: outcome.tailoredResumeData,
+      changes: outcome.changes,
+      suggestedSkills: outcome.suggestedSkills,
       // Lists describe the TAILORED resume. An empty list is a real result (e.g. nothing
       // missing any more), so never fall back to the original resume's lists.
-      matchedKeywords: tailoredAnalysis.matchedKeywords || [],
-      missingKeywords: tailoredAnalysis.missingKeywords || [],
-      matchedSkills: tailoredAnalysis.matchedSkills || [],
-      missingSkills: tailoredAnalysis.missingSkills || [],
-      engine: tailoredAnalysis.engine,
+      matchedKeywords: tailoredEvaluation.matchedKeywords || [],
+      missingKeywords: tailoredEvaluation.missingKeywords || [],
+      matchedSkills: tailoredEvaluation.matchedSkills || [],
+      missingSkills: tailoredEvaluation.missingSkills || [],
+      engine: tailoredEvaluation.engine,
       warnings: Array.from(new Set(warnings)),
-      requirements: this.buildRequirementViews(tailoredAnalysis),
-      scoreBreakdown: tailoredAnalysis.scoreBreakdown ?? undefined,
+      requirements: this.buildRequirementViews(tailoredEvaluation),
+      scoreBreakdown: tailoredEvaluation.scoreBreakdown ?? undefined,
       resumeId: resume.id,
       tailoredResumeId: savedTailoredResume.id,
       atsEvaluationId:
@@ -714,6 +694,324 @@ export class AtsScoreService {
         ? savedTailoredResume.updated_at.toISOString()
         : new Date().toISOString(),
     };
+  }
+
+  /**
+   * AI tailoring: baseline -> checked edits -> targeted rescore -> suggestions.
+   *
+   * @throws AiUnavailableException when an AI call fails.
+   */
+  private async tailorWithAi(
+    resume: Resume,
+    jobDescription: string,
+    linkedEvaluation: AtsEvaluation | null,
+    confirmedSkillList: string[],
+    rejectedSkillList: string[],
+  ): Promise<TailorOutcome> {
+    const reusedBaseline = this.reuseBaseline(resume, linkedEvaluation, jobDescription);
+    const originalEvaluation =
+      reusedBaseline ??
+      (await this.evaluateAgainstRequirements(
+        resume.data,
+        await this.jdParserAgent.parse(jobDescription),
+      ));
+    if (reusedBaseline) {
+      this.logger.log(`Tailor baseline reused from ATS evaluation ${linkedEvaluation?.id}.`);
+    }
+
+    const jobRequirements = originalEvaluation.jobRequirements!;
+    const baselineResultList = originalEvaluation.requirementResults ?? [];
+    const originalSerialized = serializeResume(resume.data);
+    const facts = computeExperienceFacts(originalSerialized.experienceEntryList);
+
+    const tailorResult = await this.resumeTailorAgent.tailor({
+      confirmedSkillList,
+      facts,
+      jobRequirements,
+      rejectedSkillList,
+      resultList: baselineResultList,
+      resumeData: resume.data,
+      serialized: originalSerialized,
+    });
+
+    const rescored = await this.rescoreTailored(originalEvaluation, tailorResult, facts);
+
+    return {
+      changes: tailorResult.changes,
+      originalEvaluation,
+      suggestedSkills: this.buildSuggestedSkills(rescored.scoreInput, confirmedSkillList, rejectedSkillList),
+      tailoredEvaluation: rescored.evaluation,
+      tailoredResumeData: tailorResult.tailoredResumeData,
+      warnings: [...tailorResult.warnings, ...rescored.warnings],
+    };
+  }
+
+  /**
+   * Heuristic tailoring: skills-only changes, both versions scored by the keyword checker.
+   */
+  private tailorWithHeuristic(
+    resume: Resume,
+    jobDescription: string,
+    confirmedSkillList: string[],
+    rejectedSkillList: string[],
+  ): TailorOutcome {
+    const result = this.resumeTailorAgent.tailorWithHeuristic(
+      resume.data,
+      jobDescription,
+      confirmedSkillList,
+      rejectedSkillList,
+    );
+    const originalEvaluation = this.evaluateWithHeuristic(resume.data, jobDescription, {
+      name: resume.name,
+      position: resume.position,
+    });
+    const tailoredEvaluation = this.evaluateWithHeuristic(result.tailoredResumeData, jobDescription, {
+      name: resume.name,
+      position: this.getHeadline(result.tailoredResumeData) || resume.position,
+    });
+    return {
+      changes: result.changes,
+      originalEvaluation,
+      suggestedSkills: result.suggestedSkills,
+      tailoredEvaluation,
+      tailoredResumeData: result.tailoredResumeData,
+      warnings: [],
+    };
+  }
+
+  /**
+   * Returns the linked ATS evaluation as the baseline when it is still valid for this
+   * resume and JD, so the "before" score equals what the user saw on the ATS page.
+   * Valid means: same resume, AI engine, same scoring and prompt versions, same JD, the
+   * resume has not changed since, and the stored data is complete.
+   */
+  private reuseBaseline(
+    resume: Resume,
+    evaluation: AtsEvaluation | null,
+    jobDescription: string,
+  ): ResumeEvaluation | null {
+    if (!evaluation) {
+      return null;
+    }
+    const breakdown = evaluation.scoreBreakdown as unknown as ScoreBreakdown | null;
+    const jobRequirements = evaluation.jobRequirements as unknown as JobRequirements | null;
+    const requirementResults = evaluation.requirementResults as unknown as RequirementResult[] | null;
+    const createdAt = evaluation.createdAt ? new Date(evaluation.createdAt).getTime() : NaN;
+    const updatedAt = resume.updated_at ? new Date(resume.updated_at).getTime() : NaN;
+
+    const isReusable =
+      evaluation.resumeId === resume.id &&
+      evaluation.engine === 'ai' &&
+      evaluation.scoringVersion === SCORING_VERSION &&
+      evaluation.promptVersion === this.currentAiPromptVersion() &&
+      evaluation.jdHash === prepareJobDescription(jobDescription).hash &&
+      Boolean(jobRequirements?.requirementList?.length) &&
+      Array.isArray(requirementResults) &&
+      Boolean(breakdown?.seniorityFit) &&
+      Number.isFinite(createdAt) &&
+      Number.isFinite(updatedAt) &&
+      updatedAt <= createdAt;
+    if (!isReusable) {
+      return null;
+    }
+
+    return {
+      engine: 'ai',
+      improvements: evaluation.improvements ?? [],
+      jobRequirements,
+      matchedKeywords: evaluation.matchedKeywords ?? [],
+      matchedSkills: evaluation.matchedSkills ?? [],
+      missingKeywords: evaluation.missingKeywords ?? [],
+      missingSkills: evaluation.missingSkills ?? [],
+      promptVersion: evaluation.promptVersion,
+      rank: this.analyzerTool.getRankFromScore(evaluation.score),
+      recommendations: evaluation.recommendations ?? [],
+      requirementResults,
+      score: evaluation.score,
+      scoreBreakdown: breakdown,
+      scoringVersion: SCORING_VERSION,
+      seniorityFit: breakdown!.seniorityFit,
+      strengths: evaluation.strengths ?? [],
+      summary: evaluation.summary ?? '',
+      warnings: jobRequirements!.isTruncated ? [TRUNCATED_JD_WARNING] : [],
+    };
+  }
+
+  /** Prompt version string stored with AI evaluations: "<jd parser>+<assessor>". */
+  private currentAiPromptVersion(): string {
+    return `${JD_PARSER_PROMPT_VERSION}+${ATS_ASSESS_PROMPT_VERSION}`;
+  }
+
+  /**
+   * Scores the tailored resume against the SAME requirements, changing only what the
+   * edits can have changed, so the score difference comes from the edits and not from
+   * a second AI opinion:
+   * - a met requirement whose evidence quotes are still on the same lines stays met;
+   * - skill-like requirements are re-checked in code (renamed/confirmed skills);
+   * - only lost evidence and requirements an edit targeted are sent to the assessor.
+   * The seniority fit is the baseline's: tailoring never changes job titles or dates.
+   */
+  private async rescoreTailored(
+    baseline: ResumeEvaluation,
+    tailorResult: AiTailorResult,
+    facts: ExperienceFacts,
+  ): Promise<{ evaluation: ResumeEvaluation; scoreInput: ScoreInput; warnings: string[] }> {
+    const jobRequirements = baseline.jobRequirements!;
+    const tailoredSerialized = serializeResume(tailorResult.tailoredResumeData);
+    const baselineById = new Map(
+      (baseline.requirementResults ?? []).map((result) => [result.requirementId, result]),
+    );
+    const targetedIdSet = new Set(tailorResult.appliedEditList.flatMap((edit) => edit.requirementIdList));
+
+    const resultById = new Map<string, RequirementResult>();
+    const reassessIdList: string[] = [];
+
+    for (const requirement of jobRequirements.requirementList) {
+      const base: RequirementResult = baselineById.get(requirement.id) ?? {
+        evidenceList: [],
+        note: 'Not found in your resume.',
+        requirementId: requirement.id,
+        source: 'ai',
+        status: 'not_met',
+      };
+
+      if (base.status === 'met' && this.isEvidenceStillPresent(base, tailoredSerialized)) {
+        resultById.set(requirement.id, base);
+        continue;
+      }
+
+      const skillMatched = this.atsCheckAgent.applySkillMatch(
+        requirement,
+        { ...base, status: 'not_met' },
+        tailoredSerialized,
+      );
+      if (skillMatched.status === 'met') {
+        resultById.set(requirement.id, skillMatched);
+        continue;
+      }
+
+      if (base.status === 'met' || targetedIdSet.has(requirement.id)) {
+        reassessIdList.push(requirement.id);
+      }
+      resultById.set(requirement.id, base);
+    }
+
+    if (reassessIdList.length > 0) {
+      const assessment = await this.atsCheckAgent.assessRequirements(
+        jobRequirements,
+        tailoredSerialized,
+        facts,
+        reassessIdList,
+      );
+      assessment.resultList.forEach((result) => resultById.set(result.requirementId, result));
+    }
+
+    const resultList = jobRequirements.requirementList.map((r) => resultById.get(r.id)!);
+    const scoreInput: ScoreInput = {
+      facts,
+      jobRequirements,
+      resultList,
+      seniorityFit: baseline.seniorityFit ?? 'unclear',
+      serialized: tailoredSerialized,
+    };
+    const scoreResult = this.scoreCalculator.calculate(scoreInput);
+
+    const warnings: string[] = [];
+    const lostNameList = jobRequirements.requirementList
+      .filter((r) => baselineById.get(r.id)?.status === 'met' && resultById.get(r.id)?.status !== 'met')
+      .map((r) => r.name);
+    if (lostNameList.length > 0) {
+      warnings.push(
+        `Some requirements your original resume showed are less clear in the tailored version: ${lostNameList.join(', ')}. Review those changes.`,
+      );
+    }
+
+    return {
+      evaluation: {
+        ...baseline,
+        matchedKeywords: scoreResult.matchedKeywords,
+        matchedSkills: scoreResult.matchedSkills,
+        missingKeywords: scoreResult.missingKeywords,
+        missingSkills: scoreResult.missingSkills,
+        rank: scoreResult.rank,
+        requirementResults: resultList,
+        score: scoreResult.score,
+        scoreBreakdown: scoreResult.breakdown,
+        scoringVersion: scoreResult.breakdown.scoringVersion,
+      },
+      scoreInput,
+      warnings,
+    };
+  }
+
+  /** True when every evidence quote is still on the same line of the tailored resume. */
+  private isEvidenceStillPresent(result: RequirementResult, serialized: SerializedResume): boolean {
+    return (
+      result.evidenceList.length > 0 &&
+      result.evidenceList.every((evidence) => {
+        const line = serialized.lineById.get(evidence.lineId);
+        return Boolean(line) && isQuoteInText(line!.text, evidence.quote);
+      })
+    );
+  }
+
+  /**
+   * Skills the job asks for that the tailored resume still does not show. The score
+   * impact is a real what-if: the tailored score with that requirement met, minus the
+   * tailored score.
+   */
+  private buildSuggestedSkills(
+    scoreInput: ScoreInput,
+    confirmedSkillList: string[],
+    rejectedSkillList: string[],
+  ): SuggestedSkillItem[] {
+    const statusById = new Map(scoreInput.resultList.map((r) => [r.requirementId, r.status]));
+    return scoreInput.jobRequirements.requirementList
+      .filter((r) => SKILL_CATEGORY_LIST.includes(r.category) && statusById.get(r.id) === 'not_met')
+      .filter(
+        (r) => ![r.name, ...r.aliasList].some((name) => isSkillCoveredByCandidate(name, confirmedSkillList)),
+      )
+      .map((requirement): SuggestedSkillItem => {
+        const quote = requirement.evidenceQuote.trim();
+        const shortQuote =
+          quote.length > MAX_SUGGESTION_REASON_CHARS
+            ? `${quote.slice(0, MAX_SUGGESTION_REASON_CHARS - 1).trimEnd()}…`
+            : quote;
+        const isRejected = rejectedSkillList.some((skill) =>
+          [requirement.name, ...requirement.aliasList].some((name) => areSkillsEquivalent(name, skill)),
+        );
+        return {
+          name: requirement.name,
+          reason: `Job asks: "${shortQuote}"`,
+          relevance: requirement.importance === 'must_have' ? 'high' : 'medium',
+          scoreImpact: this.scoreCalculator.calculateImpactIfMet(scoreInput, requirement.id),
+          status: isRejected ? 'rejected' : 'pending',
+        };
+      })
+      .sort((a, b) => (a.relevance === b.relevance ? 0 : a.relevance === 'high' ? -1 : 1));
+  }
+
+  /** Trims, drops empty values and removes duplicates (case-insensitive). */
+  private cleanSkillList(skillList: string[] | undefined): string[] {
+    const seen = new Set<string>();
+    return (skillList ?? [])
+      .map((skill) => (typeof skill === 'string' ? skill.replace(/\s+/g, ' ').trim() : ''))
+      .filter((skill) => {
+        const key = skill.toLowerCase();
+        if (!skill || seen.has(key)) {
+          return false;
+        }
+        seen.add(key);
+        return true;
+      });
+  }
+
+  /** Headline (basic.jobTitle) of resume data, or ''. */
+  private getHeadline(resumeData: Record<string, any>): string {
+    const basicSection: any = Object.values(resumeData?.sections || {}).find(
+      (section: any) => section?.type === 'basic',
+    );
+    return typeof basicSection?.data?.jobTitle === 'string' ? basicSection.data.jobTitle.trim() : '';
   }
 
   /**

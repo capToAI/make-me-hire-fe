@@ -212,6 +212,8 @@ export interface AtsScoreBreakdown {
   /** Why the score was capped, if it was. */
   capList: string[];
   scoringVersion: string;
+  /** How the candidate's level compares with the job's level. */
+  seniorityFit?: "below" | "match" | "above" | "unclear";
 }
 
 export interface AtsEvaluationRecord {

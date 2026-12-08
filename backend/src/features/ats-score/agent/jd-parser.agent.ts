@@ -19,7 +19,7 @@ import { areSkillsEquivalent } from '../utils/skill-aliases';
 import { containsWholePhrase, isQuoteInText, normalizeForMatch } from '../utils/text-match.util';
 
 /** Strict-mode output schema (no optional/default: nullable instead). */
-const jdParserOutputSchema = z.object({
+export const jdParserOutputSchema = z.object({
   isJobDescription: z.boolean().describe('False if the text is not a job posting or role description'),
   roleTitle: z.string().nullable().describe('Job title as written, or null'),
   seniority: z.enum(JOB_SENIORITY_LIST),

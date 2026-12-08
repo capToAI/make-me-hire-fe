@@ -33,6 +33,8 @@ export type ResumeLineKind =
 export interface ResumeLineLocation {
   bulletIndex?: number;
   entryId?: string;
+  /** Position of the entry in section.data.entries (used with entryId to apply edits safely). */
+  entryIndex?: number;
   sectionId: string;
 }
 
@@ -94,7 +96,13 @@ export function serializeResume(data: Record<string, any> | null | undefined): S
     result.lineById.set(stored.id, stored);
   };
 
-  const addBullets = (prefixId: string, sectionId: string, entryId: string, bulletList: unknown): void => {
+  const addBullets = (
+    prefixId: string,
+    sectionId: string,
+    entryId: string,
+    entryIndex: number,
+    bulletList: unknown,
+  ): void => {
     toStringList(bulletList).forEach((bullet, index) => {
       if (!cleanText(bullet)) {
         return;
@@ -103,7 +111,7 @@ export function serializeResume(data: Record<string, any> | null | undefined): S
         id: `${prefixId}.B${index + 1}`,
         isEditable: true,
         kind: 'bullet',
-        location: { bulletIndex: index, entryId, sectionId },
+        location: { bulletIndex: index, entryId, entryIndex, sectionId },
         text: bullet,
       });
     });
@@ -164,17 +172,17 @@ export function serializeResume(data: Record<string, any> | null | undefined): S
       }
 
       case 'experience': {
-        entryList.forEach((entry) => {
+        entryList.forEach((entry, entryIndex) => {
           const prefixId = `EXP${nextNumber('EXP')}`;
           const dates = formatDates(entry.start, entry.end, entry.current);
           addLine({
             id: prefixId,
             isEditable: false,
             kind: 'experience_header',
-            location: { entryId: entry.id, sectionId },
+            location: { entryId: entry.id, entryIndex, sectionId },
             text: joinParts([entry.role, entry.company, dates]),
           });
-          addBullets(prefixId, sectionId, entry.id, entry.bullets);
+          addBullets(prefixId, sectionId, entry.id, entryIndex, entry.bullets);
           result.experienceEntryList.push({
             current: Boolean(entry.current),
             end: entry.end,
@@ -186,7 +194,7 @@ export function serializeResume(data: Record<string, any> | null | undefined): S
       }
 
       case 'projects': {
-        entryList.forEach((entry) => {
+        entryList.forEach((entry, entryIndex) => {
           const prefixId = `PRJ${nextNumber('PRJ')}`;
           const toolList = toStringList(entry.technologies).map(cleanText).filter(Boolean);
           addLine({
@@ -202,7 +210,7 @@ export function serializeResume(data: Record<string, any> | null | undefined): S
           toolList.forEach((term) =>
             result.termList.push({ kind: 'project_tool', lineId: prefixId, term }),
           );
-          addBullets(prefixId, sectionId, entry.id, entry.bullets);
+          addBullets(prefixId, sectionId, entry.id, entryIndex, entry.bullets);
         });
         break;
       }
@@ -269,7 +277,7 @@ export function serializeResume(data: Record<string, any> | null | undefined): S
 
       case 'custom': {
         const sectionTitle = cleanText(section.title);
-        entryList.forEach((entry) => {
+        entryList.forEach((entry, entryIndex) => {
           const prefixId = `CUS${nextNumber('CUS')}`;
           addLine({
             id: prefixId,
@@ -282,7 +290,7 @@ export function serializeResume(data: Record<string, any> | null | undefined): S
               formatDates(entry.start, entry.end, false),
             ]),
           });
-          addBullets(prefixId, sectionId, entry.id, entry.bullets);
+          addBullets(prefixId, sectionId, entry.id, entryIndex, entry.bullets);
         });
         break;
       }

@@ -126,5 +126,10 @@ export interface ScoreBreakdown {
   pillarList: ScorePillar[];
   /** Version of the formula; stored with each evaluation. */
   scoringVersion: string;
+  /**
+   * Seniority fit used for the experience pillar. Stored so a saved evaluation can be
+   * reused as the tailoring baseline and rescored with the same input.
+   */
+  seniorityFit: SeniorityFit;
   total: number;
 }

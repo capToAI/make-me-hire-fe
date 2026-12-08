@@ -127,10 +127,19 @@ export function parseResumeDate(text: string | undefined, now: Date = new Date()
  * languages without these words return 'mid'.
  */
 export function getTitleLevel(title: string): SeniorityLevel {
+  return getExplicitTitleLevel(title) ?? 'mid';
+}
+
+/**
+ * Like getTitleLevel, but returns null when the title has NO level word. This keeps
+ * "no level word" (e.g. "Accountant", "Computer Science Graduate" is junior) apart from a
+ * real mid level, which matters when checking that a headline does not raise the level.
+ */
+export function getExplicitTitleLevel(title: string): SeniorityLevel | null {
   const value = ` ${(title ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ')} `;
   const has = (word: string): boolean => value.includes(` ${word} `);
 
-  let level: SeniorityLevel = 'mid';
+  let level: SeniorityLevel | null = null;
   if (has('intern') || has('internship') || has('trainee') || has('apprentice')) {
     level = 'intern';
   } else if (has('junior') || has('jr') || has('entry level') || has('graduate')) {
