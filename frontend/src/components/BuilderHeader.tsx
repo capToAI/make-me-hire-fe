@@ -6,19 +6,33 @@ import {
   ArrowLeft,
   Check,
   FileText,
+  PanelLeftClose,
+  PanelLeftOpen,
+  PanelRightClose,
+  PanelRightOpen,
   RefreshCw,
   Sparkles,
   Target,
 } from "lucide-react";
 import { useSession } from "next-auth/react";
 import { UserMenu } from "@/components/auth/UserMenu";
-import { mhSecondaryButtonClass } from "@/components/ui/themeClasses";
+import {
+  mhIconButtonClass,
+  mhSecondaryButtonClass,
+} from "@/components/ui/themeClasses";
 
 interface BuilderHeaderProps {
   resumeName?: string;
   position?: string;
   saveStatus?: "idle" | "saving" | "saved" | "error";
   saveNow?: () => void;
+  /** When given, shows buttons to hide/show the editor and preview panels. */
+  panels?: {
+    leftOpen: boolean;
+    rightOpen: boolean;
+    toggleLeft: () => void;
+    toggleRight: () => void;
+  };
 }
 
 const saveStatusMessage: Record<
@@ -38,6 +52,7 @@ export function BuilderHeader({
   position,
   saveStatus = "idle",
   saveNow,
+  panels,
 }: BuilderHeaderProps) {
   const { data: session } = useSession();
 
@@ -126,6 +141,42 @@ export function BuilderHeader({
 
         {/* Right Group: ATS Check, Tailor & User Profile */}
         <div className="flex shrink-0 items-center gap-2">
+          {panels && (
+            <div
+              role="group"
+              aria-label="Panels"
+              className="flex items-center rounded-full border border-mh-line-soft"
+            >
+              <button
+                type="button"
+                onClick={panels.toggleLeft}
+                aria-pressed={panels.leftOpen}
+                className={mhIconButtonClass}
+                title={panels.leftOpen ? "Hide editor" : "Show editor"}
+                aria-label="Editor panel"
+              >
+                {panels.leftOpen ? (
+                  <PanelLeftClose className="h-[18px] w-[18px]" aria-hidden="true" />
+                ) : (
+                  <PanelLeftOpen className="h-[18px] w-[18px] text-mh-accent" aria-hidden="true" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={panels.toggleRight}
+                aria-pressed={panels.rightOpen}
+                className={mhIconButtonClass}
+                title={panels.rightOpen ? "Hide preview" : "Show preview"}
+                aria-label="Preview panel"
+              >
+                {panels.rightOpen ? (
+                  <PanelRightClose className="h-[18px] w-[18px]" aria-hidden="true" />
+                ) : (
+                  <PanelRightOpen className="h-[18px] w-[18px] text-mh-accent" aria-hidden="true" />
+                )}
+              </button>
+            </div>
+          )}
           <Link
             href="/ats-score"
             className={secondaryHeaderButton}

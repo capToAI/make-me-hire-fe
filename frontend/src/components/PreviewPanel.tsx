@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, useLayoutEffect, useMemo } from "react";
+import { useEffect, useRef, useState, useLayoutEffect, useMemo, type ReactNode } from "react";
 import {
   ZoomIn,
   ZoomOut,
@@ -29,6 +29,8 @@ export interface PreviewPanelProps {
   customFileName?: string;
   className?: string;
   initialFormat?: PageFormat;
+  /** Optional extra controls shown at the right end of the toolbar. */
+  toolbarEnd?: ReactNode;
 }
 
 export function PreviewPanel({
@@ -39,6 +41,7 @@ export function PreviewPanel({
   customFileName,
   className,
   initialFormat = "letter",
+  toolbarEnd,
 }: PreviewPanelProps) {
   const outerRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -239,6 +242,7 @@ export function PreviewPanel({
             containerRef={outerRef}
             customFileName={customFileName}
           />
+          {toolbarEnd}
         </div>
       </div>
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 
 import {
   Check,
@@ -9,6 +9,7 @@ import {
   Eye,
   EyeOff,
   GripVertical,
+  PanelLeftClose,
   Plus,
 } from "lucide-react";
 
@@ -21,11 +22,19 @@ import type { ResumeState } from "@/lib/types";
 interface FormPanelProps {
   state: ResumeState;
   dispatch: (action: ResumeAction) => void;
+  /** Extra classes for the outer section (the page controls the width). */
+  className?: string;
+  style?: CSSProperties;
+  /** When given, shows a button that hides the editor panel. */
+  onCollapse?: () => void;
 }
 
 export function FormPanel({
   state,
   dispatch,
+  className = "",
+  style,
+  onCollapse,
 }: FormPanelProps) {
   // 1. Refs
   const prevOrderLengthRef = useRef(state.sectionOrder.length);
@@ -116,7 +125,8 @@ export function FormPanel({
   return (
     <section
       aria-label="Resume editor"
-      className="mh-builder no-print flex min-w-0 w-full flex-col max-lg:shrink-0 overflow-hidden rounded-[20px] border border-mh-line-soft bg-mh-surface shadow-mh-card lg:h-full lg:w-[520px] lg:flex-shrink-0 xl:w-[580px]"
+      className={`mh-builder no-print flex min-w-0 w-full flex-col max-lg:shrink-0 overflow-hidden rounded-[20px] border border-mh-line-soft bg-mh-surface shadow-mh-card lg:h-full ${className}`}
+      style={style}
     >
       {/* Section Tabs Grid */}
       <nav
@@ -130,9 +140,22 @@ export function FormPanel({
               · drag tabs to reorder
             </span>
           </span>
-          <span className="whitespace-nowrap text-[13px] font-bold text-mh-ink">
-            {activeIndex + 1} of {totalSections}
-          </span>
+          <div className="flex shrink-0 items-center gap-1">
+            <span className="whitespace-nowrap text-[13px] font-bold text-mh-ink">
+              {activeIndex + 1} of {totalSections}
+            </span>
+            {onCollapse && (
+              <button
+                type="button"
+                onClick={onCollapse}
+                className="-my-2 -mr-2 inline-flex size-9 cursor-pointer items-center justify-center rounded-full text-mh-muted transition-colors hover:bg-mh-soft hover:text-mh-ink focus:outline-none focus-visible:ring-3 focus-visible:ring-mh-accent-tint"
+                title="Hide editor"
+                aria-label="Hide editor"
+              >
+                <PanelLeftClose className="h-[18px] w-[18px]" aria-hidden="true" />
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="grid grid-cols-2 gap-2 min-[480px]:grid-cols-3">
