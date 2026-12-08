@@ -52,6 +52,7 @@ export type GuardRule =
   | 'level'
   | 'new_term'
   | 'numbers'
+  | 'number_lost'
   | 'rejected_skill'
   | 'unchanged'
   | 'unmet_requirement';
@@ -120,6 +121,17 @@ export function checkTailorEdit(edit: ProposedEdit, context: GuardContext): Guar
   const newNumber = extractNumberList(text).find((n) => !allowedNumberSet.has(n));
   if (newNumber !== undefined) {
     return reject('numbers', `new number ${newNumber}`);
+  }
+
+  // G2b: a bullet keeps every number of the original, in digits. Writing "6" as "six" or
+  // dropping a metric is not a new fact, but it makes the bullet weaker for recruiters
+  // and lowers the code-measured resume quality score.
+  if (kind === 'bullet') {
+    const keptDigitSet = new Set(extractDigitNumberList(text));
+    const lostNumber = extractDigitNumberList(originalText).find((n) => !keptDigitSet.has(n));
+    if (lostNumber !== undefined) {
+      return reject('number_lost', `number ${lostNumber} missing or not in digits`);
+    }
   }
 
   // G3: not_met requirements must not be claimed.
@@ -271,6 +283,11 @@ function yearVariants(totalYears: number | null): string[] {
 
 function countWords(text: string): number {
   return (text ?? '').split(/\s+/).filter(Boolean).length;
+}
+
+/** Numbers written with digits only ("1,200" -> "1200", "20%" -> "20"); number words are ignored. */
+function extractDigitNumberList(text: string): string[] {
+  return ((text ?? '').match(/\p{N}+(?:[.,]\p{N}+)*/gu) ?? []).map((n) => n.replace(/,/g, ''));
 }
 
 function reject(rule: GuardRule, detail: string): GuardVerdict {

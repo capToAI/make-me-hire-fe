@@ -20,6 +20,7 @@ function buildRequirement(overrides: Record<string, unknown>): Record<string, un
     importance: 'must_have',
     evidenceQuote: 'Proficiency in Tally ERP and GST filing is required',
     aliases: [],
+    sourceItemNumbers: [],
     ...overrides,
   };
 }
@@ -41,6 +42,7 @@ describe('JdParserAgent', () => {
         seniority: 'mid',
         minYearsExperience: 3,
         companyName: null,
+        listedItems: [],
         requirements: requirementList,
         ...extra,
       },
@@ -58,6 +60,77 @@ describe('JdParserAgent', () => {
     expect(result.requirementList.map((r) => `${r.id}:${r.name}`)).toEqual(['R1:Tally ERP', 'R2:GST Filing']);
     expect(result.minYearsExperience).toBe(3);
     expect(result.jdHash).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  describe('listed item coverage', () => {
+    const listedItems = [
+      { number: 1, text: 'Proficiency in Tally ERP and GST filing is required.', section: 'required' },
+      { number: 2, text: 'Knowledge of MS Excel.', section: 'required' },
+      { number: 3, text: 'CA Inter qualification.', section: 'preferred' },
+    ];
+
+    function warnSpy(): jest.SpyInstance {
+      return jest.spyOn((agent as any).logger, 'warn').mockImplementation(() => undefined);
+    }
+
+    it('warns with counts only when a required item has no requirement', async () => {
+      const warn = warnSpy();
+      mockOutput(
+        [
+          buildRequirement({ sourceItemNumbers: [1] }),
+          buildRequirement({
+            name: 'CA Inter',
+            category: 'certification_license',
+            importance: 'nice_to_have',
+            evidenceQuote: 'Preferred: CA Inter qualification.',
+            sourceItemNumbers: [3],
+          }),
+        ],
+        { listedItems },
+      );
+
+      await agent.parse(JOB_DESCRIPTION);
+
+      expect(warn).toHaveBeenCalledTimes(1);
+      const message = warn.mock.calls[0][0] as string;
+      expect(message).toContain('1 of 3 listed item(s) have no requirement');
+      expect(message).toContain('required=1, preferred=0');
+      // Never logs JD text.
+      expect(message).not.toContain('Excel');
+    });
+
+    it('does not warn when every required and preferred item is covered', async () => {
+      const warn = warnSpy();
+      mockOutput(
+        [
+          buildRequirement({ sourceItemNumbers: [1] }),
+          buildRequirement({ name: 'MS Excel', evidenceQuote: 'Knowledge of MS Excel', sourceItemNumbers: [2] }),
+          buildRequirement({
+            name: 'CA Inter',
+            category: 'certification_license',
+            importance: 'nice_to_have',
+            evidenceQuote: 'Preferred: CA Inter qualification.',
+            sourceItemNumbers: [3],
+          }),
+        ],
+        { listedItems: [...listedItems, { number: 4, text: 'We offer free lunch', section: 'other' }] },
+      );
+
+      await agent.parse(JOB_DESCRIPTION);
+
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    it('ignores a listed item that is not in the JD (invented by the AI)', async () => {
+      const warn = warnSpy();
+      mockOutput([buildRequirement({ sourceItemNumbers: [1] })], {
+        listedItems: [listedItems[0], { number: 2, text: 'Experience with SAP FICO is required', section: 'required' }],
+      });
+
+      await agent.parse(JOB_DESCRIPTION);
+
+      expect(warn).not.toHaveBeenCalled();
+    });
   });
 
   it('drops a requirement that is not in the JD (invented by the AI)', async () => {

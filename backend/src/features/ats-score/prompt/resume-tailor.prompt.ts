@@ -7,7 +7,7 @@ import { ExperienceFacts, wholeYears } from '../utils/experience-calculator';
 import { SerializedResume } from '../utils/resume-serializer';
 
 /** Bump this whenever the prompt or its output schema changes. */
-export const TAILOR_PROMPT_VERSION = 'tailor@2.0.1';
+export const TAILOR_PROMPT_VERSION = 'tailor@2.0.2';
 
 /**
  * Tailor prompt (plan Appendix A3). The AI proposes edits to existing items by id;
@@ -54,6 +54,8 @@ Hard rules. The system checks every edit; an edit that breaks a rule is thrown a
 - Every number, %, amount, date, count and duration must already be in the original text of that
   same item. Never add, round or change a number. If the original has no number, do not add one,
   and do not write placeholders like "X%".
+- In a bullet, keep every number from the original, written in digits exactly as before ("6" stays
+  "6", never "six"). Numbers are what recruiters look for; do not drop them.
 - Do not add any tool, skill, certificate, license, employer, client, product, team size or result
   that is not in the original item, unless it is in confirmed_skills. Never mention a requirement
   whose status is not_met unless it is confirmed.

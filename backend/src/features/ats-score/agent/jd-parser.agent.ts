@@ -18,6 +18,8 @@ import {
 import { areSkillsEquivalent } from '../utils/skill-aliases';
 import { containsWholePhrase, isQuoteInText, normalizeForMatch } from '../utils/text-match.util';
 
+const LISTED_ITEM_SECTION_LIST = ['required', 'preferred', 'duty', 'other'] as const;
+
 /** Strict-mode output schema (no optional/default: nullable instead). */
 export const jdParserOutputSchema = z.object({
   isJobDescription: z.boolean().describe('False if the text is not a job posting or role description'),
@@ -28,6 +30,16 @@ export const jdParserOutputSchema = z.object({
     .nullable()
     .describe('Smallest total years of experience asked for, or null'),
   companyName: z.string().nullable().describe('Hiring company name if stated, or null'),
+  // Listed BEFORE requirements on purpose: the model writes fields in schema order, so it
+  // copies every item first and then turns each one into a requirement. This stops it
+  // from skipping short items such as "Bank reconciliation".
+  listedItems: z.array(
+    z.object({
+      number: z.number().describe('1, 2, 3, ... in order'),
+      text: z.string().describe('The item exactly as written (first 30 words if longer)'),
+      section: z.enum(LISTED_ITEM_SECTION_LIST),
+    }),
+  ),
   requirements: z.array(
     z.object({
       name: z.string().describe('Short standard name, 1-6 words'),
@@ -35,6 +47,7 @@ export const jdParserOutputSchema = z.object({
       importance: z.enum(REQUIREMENT_IMPORTANCE_LIST),
       evidenceQuote: z.string().describe('Exact 5-25 word copy from the job description, or the whole line if shorter'),
       aliases: z.array(z.string()).describe('Up to 4 exact equivalents; empty if none'),
+      sourceItemNumbers: z.array(z.number()).describe('Numbers of the listedItems it comes from'),
     }),
   ),
 });
@@ -102,6 +115,7 @@ export class JdParserAgent {
     }
 
     const requirementList = this.verifyRequirements(response.data, prepared.text);
+    this.logCoverageGaps(response.data, prepared.text);
     if (requirementList.length === 0) {
       throw new BadRequestException(
         'We could not find clear requirements in this job description. Please paste the full job posting, including the requirements section.',
@@ -188,6 +202,31 @@ export class JdParserAgent {
         : keptList;
 
     return limitedList.map((requirement, index) => ({ ...requirement, id: `R${index + 1}` }));
+  }
+
+  /**
+   * Logs (counts only, never JD text) the "required" and "preferred" items the AI listed
+   * but did not turn into any requirement. Items not found in the JD are ignored, so an
+   * invented item cannot hide or create a gap. Code never adds a requirement here: it
+   * would have to guess the category and importance, which decide the score.
+   */
+  private logCoverageGaps(output: JdParserOutput, jobDescription: string): void {
+    const referencedSet = new Set<number>(
+      (output.requirements ?? []).flatMap((requirement) => requirement.sourceItemNumbers ?? []),
+    );
+    const needList = (output.listedItems ?? []).filter(
+      (item) =>
+        (item.section === 'required' || item.section === 'preferred') &&
+        isQuoteInText(jobDescription, cleanText(item.text)),
+    );
+    const gapList = needList.filter((item) => !referencedSet.has(item.number));
+    if (gapList.length > 0) {
+      const requiredGapCount = gapList.filter((item) => item.section === 'required').length;
+      this.logger.warn(
+        `JD parser: ${gapList.length} of ${needList.length} listed item(s) have no requirement ` +
+          `(required=${requiredGapCount}, preferred=${gapList.length - requiredGapCount}).`,
+      );
+    }
   }
 
   /**

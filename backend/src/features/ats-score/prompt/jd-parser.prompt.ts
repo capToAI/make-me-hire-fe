@@ -4,7 +4,7 @@ import { wrapUntrusted } from '../../../shared/ai/prompt-input.util';
  * Version of the JD parser prompt. Bump it whenever the prompt or its schema changes:
  * it is part of the cache key and is stored with every evaluation.
  */
-export const JD_PARSER_PROMPT_VERSION = 'jd-parser@1.0.1';
+export const JD_PARSER_PROMPT_VERSION = 'jd-parser@1.1.0';
 
 /**
  * System prompt: turns any job description (any field, any level) into a list of
@@ -27,8 +27,19 @@ Return:
    Use only what the text says (title words, years asked). Otherwise "unspecified".
 4. minYearsExperience: the smallest total years asked for ("3-5 years" -> 3), or null if none.
 5. companyName: the hiring company's name if stated, else null.
-6. requirements: every distinct thing the employer wants the candidate to have or be able to do.
-   For each one:
+6. listedItems: FIRST, before you write any requirement, copy every list item or sentence that says
+   what the employer wants: skills, qualifications, experience, licenses, education, languages
+   and duties. Go through the text from top to bottom and skip none, even items of one or two
+   words. Do not copy salary, benefits, company information or application steps. For each one:
+   - number: 1, 2, 3, ... in order.
+   - text: the item exactly as written (the first 30 words if it is longer).
+   - section: "required" if it is under a requirements, qualifications, skills or "must have"
+     heading, or is stated as needed; "preferred" if it is marked preferred, plus, bonus,
+     desirable, advantage or good to have; "duty" if it describes the work to be done;
+     "other" for anything else.
+7. requirements: every distinct thing the employer wants the candidate to have or be able to do.
+   Every listed item with section "required" or "preferred" must lead to at least one
+   requirement. For each one:
    - name: short standard name (1-6 words), the way an ATS would index it. Keep official names of
      licenses, certifications, laws, standards, tools and products exactly as written.
    - category: hard_skill | tool | certification_license | education | domain_knowledge |
@@ -43,6 +54,7 @@ Return:
      vendor name). Only true equivalents. "CPA" and "Certified Public Accountant" are equivalent.
      "React" and "React Native" are not. "Excel" and "Google Sheets" are not. "RN" and "LPN" are not.
      Use an empty list when there are none.
+   - sourceItemNumbers: the numbers of the listedItems this requirement comes from.
 
 Rules:
 - One requirement per distinct item. Split lists ("Python, SQL and Tableau" is 3 requirements).
@@ -53,8 +65,9 @@ Rules:
 - Skip: salary, benefits, perks, company history, mission statements, equal-opportunity text,
   work location, schedule, application steps, and culture words ("fast-paced", "passionate")
   unless the text states them as a requirement.
-- responsibility: include only the 3-8 core duties that need a specific ability. Skip a duty when
-  a listed skill already covers it.
+- responsibility: from items with section "duty", include only the 3-8 core duties that need a
+  specific ability. Skip a duty when a listed skill already covers it. This skip rule is ONLY for
+  duties: never skip a "required" or "preferred" item.
 - Never add a requirement the text does not state, even if it is typical for this kind of job.
 `.trim();
 

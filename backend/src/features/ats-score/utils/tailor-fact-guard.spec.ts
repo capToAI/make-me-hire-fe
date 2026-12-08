@@ -162,6 +162,23 @@ describe('tailor fact guard', () => {
       expect(check('SUM', summaryWith('7'), context).rule).toBe('numbers');
     });
 
+    it('rejects a bullet that drops a number or writes it as a word', () => {
+      const resume = JSON.parse(JSON.stringify(ACCOUNTANT_RESUME));
+      resume.sections.e.data.entries[0].bullets[1] = 'Did monthly bank reconciliation for 6 bank accounts.';
+      const context = buildContext(resume);
+
+      expect(
+        check('EXP1.B2', 'Performed monthly bank reconciliation for six bank accounts with accurate records.', context).rule,
+      ).toBe('number_lost');
+      expect(
+        check('EXP1.B1', 'Processed vendor invoices and supplier payments every month with accurate records.').rule,
+      ).toBe('number_lost');
+      expect(
+        check('EXP1.B2', 'Performed monthly bank reconciliation for 6 bank accounts with accurate records.', context)
+          .isAccepted,
+      ).toBe(true);
+    });
+
     it('reads digits and number words as canonical values', () => {
       expect(extractNumberList('1,200 invoices, 2.50 hours and five teams')).toEqual(['1200', '2.5', '5']);
     });
