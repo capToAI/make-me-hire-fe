@@ -34,7 +34,7 @@ const jobRequirements: JobRequirements = {
   isTruncated: false,
   jdHash: 'hash',
   minYearsExperience: 2,
-  promptVersion: 'jd-parser@1.0.0',
+  promptVersion: 'jd-parser@1.0.1',
   roleTitle: 'ICU Nurse',
   seniority: 'mid',
   requirementList: [

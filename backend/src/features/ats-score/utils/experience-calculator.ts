@@ -179,6 +179,17 @@ export function getExplicitTitleLevel(title: string): SeniorityLevel | null {
 /**
  * Total experience with overlapping jobs counted once, plus titles and highest level.
  */
+/**
+ * Whole years for text the candidate will show to employers: rounded DOWN, so the
+ * resume never claims more than the dates prove (5.8 -> 5). Null when unknown or zero.
+ */
+export function wholeYears(totalYears: number | null | undefined): number | null {
+  if (totalYears === null || totalYears === undefined || !(totalYears >= 1)) {
+    return null;
+  }
+  return Math.floor(totalYears);
+}
+
 export function computeExperienceFacts(
   entryList: ExperienceEntryInput[],
   now: Date = new Date(),

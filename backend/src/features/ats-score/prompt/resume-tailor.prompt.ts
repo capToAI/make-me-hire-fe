@@ -3,11 +3,11 @@ import {
   JobRequirements,
   RequirementResult,
 } from '../models/job-requirements.interface';
-import { ExperienceFacts } from '../utils/experience-calculator';
+import { ExperienceFacts, wholeYears } from '../utils/experience-calculator';
 import { SerializedResume } from '../utils/resume-serializer';
 
 /** Bump this whenever the prompt or its output schema changes. */
-export const TAILOR_PROMPT_VERSION = 'tailor@2.0.0';
+export const TAILOR_PROMPT_VERSION = 'tailor@2.0.1';
 
 /**
  * Tailor prompt (plan Appendix A3). The AI proposes edits to existing items by id;
@@ -38,7 +38,9 @@ What you may do:
    same verb. One idea per bullet, 12-30 words.
 2. Rewrite SUM (only if it exists): 2-4 sentences, 40-80 words. Lead with the candidate's real
    role and level, their years of experience (from candidate_facts), and the 2-3 strongest real
-   matches to this job.
+   matches to this job. Write years as a whole number exactly as given ("5 years" or "5+ years");
+   never a decimal and never rounded up. If totalYearsOfExperience is null, keep the years the
+   original summary states, or leave years out.
 3. Rewrite TITLE: the candidate's real current or most recent role. Optionally add " | " and 2-3
    real strengths that this job asks for. You may use the job's name for the same role only when
    the duties match. Never raise the level: do not add Senior, Lead, Manager, Head, Principal or
@@ -117,7 +119,7 @@ export function buildTailorUserPrompt(input: TailorPromptInput): string {
     highestLevelHeld: input.facts.highestLevel,
     isYearsApproximate: input.facts.isApproximate,
     titlesHeld: input.facts.titleList,
-    totalYearsOfExperience: input.facts.totalYears,
+    totalYearsOfExperience: wholeYears(input.facts.totalYears),
   });
 
   return `

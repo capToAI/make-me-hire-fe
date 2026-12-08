@@ -151,6 +151,17 @@ describe('tailor fact guard', () => {
       expect(verdict.isAccepted).toBe(true);
     });
 
+    it('lets the summary state computed years only as whole years rounded down', () => {
+      const base = buildContext();
+      const context = { ...base, facts: { ...base.facts, totalYears: 6.8 } };
+      const summaryWith = (years: string) =>
+        `Accountant with ${years} years of experience processing payments for 120 suppliers and preparing GST returns.`;
+
+      expect(check('SUM', summaryWith('6+'), context).isAccepted).toBe(true);
+      expect(check('SUM', summaryWith('6.8'), context).rule).toBe('numbers');
+      expect(check('SUM', summaryWith('7'), context).rule).toBe('numbers');
+    });
+
     it('reads digits and number words as canonical values', () => {
       expect(extractNumberList('1,200 invoices, 2.50 hours and five teams')).toEqual(['1200', '2.5', '5']);
     });

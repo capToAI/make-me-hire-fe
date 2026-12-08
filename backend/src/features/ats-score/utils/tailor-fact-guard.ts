@@ -7,6 +7,7 @@ import {
   ExperienceFacts,
   SENIORITY_LEVEL_LIST,
   getExplicitTitleLevel,
+  wholeYears,
 } from './experience-calculator';
 import { ResumeLine, SerializedResume } from './resume-serializer';
 import { areSkillsEquivalent, isSkillCoveredByCandidate } from './skill-aliases';
@@ -259,13 +260,13 @@ function requirementNameList(requirement: JobRequirement): string[] {
   );
 }
 
+/**
+ * The only year number the summary may add: whole years, rounded DOWN (5.8 -> "5").
+ * A decimal reads badly, and rounding up (5.8 -> "6") would claim more than the dates show.
+ */
 function yearVariants(totalYears: number | null): string[] {
-  if (totalYears === null || totalYears <= 0) {
-    return [];
-  }
-  return Array.from(
-    new Set([String(totalYears), String(Math.floor(totalYears)), String(Math.round(totalYears))]),
-  );
+  const years = wholeYears(totalYears);
+  return years === null ? [] : [String(years)];
 }
 
 function countWords(text: string): number {

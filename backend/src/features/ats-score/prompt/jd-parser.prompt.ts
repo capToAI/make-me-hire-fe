@@ -4,7 +4,7 @@ import { wrapUntrusted } from '../../../shared/ai/prompt-input.util';
  * Version of the JD parser prompt. Bump it whenever the prompt or its schema changes:
  * it is part of the cache key and is stored with every evaluation.
  */
-export const JD_PARSER_PROMPT_VERSION = 'jd-parser@1.0.0';
+export const JD_PARSER_PROMPT_VERSION = 'jd-parser@1.0.1';
 
 /**
  * System prompt: turns any job description (any field, any level) into a list of
@@ -36,8 +36,9 @@ Return:
    - importance: "must_have" if the text marks it as required, must, minimum, essential, or lists
      it among the main requirements without "preferred" wording. "nice_to_have" if marked
      preferred, plus, bonus, desirable, advantage, or good to have.
-   - evidenceQuote: an exact copy of 5-25 words from the job description that states it. Copy the
-     characters exactly; do not fix typos or change case.
+   - evidenceQuote: an exact copy of 5-25 words from the job description that states it, or the
+     whole line when the line is shorter. Copy the characters exactly; do not fix typos or change
+     case.
    - aliases: up to 4 other common names for exactly the same thing (acronym, full form, older or
      vendor name). Only true equivalents. "CPA" and "Certified Public Accountant" are equivalent.
      "React" and "React Native" are not. "Excel" and "Google Sheets" are not. "RN" and "LPN" are not.
@@ -46,6 +47,9 @@ Return:
 Rules:
 - One requirement per distinct item. Split lists ("Python, SQL and Tableau" is 3 requirements).
   Merge duplicates.
+- Every item listed under a requirements, qualifications, skills or "must have" heading is a
+  requirement, even when it is only one or two words or has no "must" or "required" label. Do not
+  skip it. Items under such a heading without "preferred" wording are must_have.
 - Skip: salary, benefits, perks, company history, mission statements, equal-opportunity text,
   work location, schedule, application steps, and culture words ("fast-paced", "passionate")
   unless the text states them as a requirement.

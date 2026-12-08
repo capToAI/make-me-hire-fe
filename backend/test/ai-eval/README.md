@@ -13,7 +13,7 @@ npm run eval:ai -- --case accountant    # one case
 npm run eval:ai -- --runs 5             # more runs per case
 ```
 
-- It needs `OPENAI_API_KEY` (read from `backend/.env`). Model settings are the same as the app:
+- It needs `OPENAI_API_KEY` (read from the shell, then `backend/.env`, then the repo root `.env`). Model settings are the same as the app:
   `OPENAI_MODEL_<TASK>`, then `OPENAI_MODEL`.
 - **It costs money.** One run of one case makes about 4-5 API calls, so the full eval is about
   150-180 calls. To see an estimated cost, set `EVAL_PRICE_INPUT_PER_1M_USD` and

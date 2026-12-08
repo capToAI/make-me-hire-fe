@@ -33,7 +33,7 @@ export const jdParserOutputSchema = z.object({
       name: z.string().describe('Short standard name, 1-6 words'),
       category: z.enum(REQUIREMENT_CATEGORY_LIST),
       importance: z.enum(REQUIREMENT_IMPORTANCE_LIST),
-      evidenceQuote: z.string().describe('Exact 5-25 word copy from the job description'),
+      evidenceQuote: z.string().describe('Exact 5-25 word copy from the job description, or the whole line if shorter'),
       aliases: z.array(z.string()).describe('Up to 4 exact equivalents; empty if none'),
     }),
   ),

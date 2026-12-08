@@ -1,4 +1,4 @@
-import { computeExperienceFacts, getTitleLevel, parseResumeDate } from './experience-calculator';
+import { computeExperienceFacts, getTitleLevel, parseResumeDate, wholeYears } from './experience-calculator';
 
 const NOW = new Date(2025, 5, 15); // June 2025
 
@@ -83,5 +83,14 @@ describe('experience-calculator', () => {
     ])('"%s" is %s', (title, level) => {
       expect(getTitleLevel(title)).toBe(level);
     });
+  });
+});
+
+describe('wholeYears', () => {
+  it('rounds down and hides unknown or under-one-year values', () => {
+    expect(wholeYears(5.8)).toBe(5);
+    expect(wholeYears(5)).toBe(5);
+    expect(wholeYears(0.7)).toBeNull();
+    expect(wholeYears(null)).toBeNull();
   });
 });

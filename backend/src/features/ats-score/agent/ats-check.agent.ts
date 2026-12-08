@@ -49,11 +49,18 @@ export interface AtsAnalysisData {
   summary: string;
 }
 
-/** Strict-mode output schema for the assessor. */
-const feedbackItemSchema = z.object({
-  requirementIds: z.array(z.string()),
-  text: z.string(),
-});
+/**
+ * Strict-mode output schema for the assessor.
+ *
+ * feedbackItemSchema is a FUNCTION on purpose: each field must get its own zod object.
+ * If one object is reused, the JSON schema gets a "$ref", and OpenAI strict mode
+ * rejects the whole request with a 400 error.
+ */
+const feedbackItemSchema = () =>
+  z.object({
+    requirementIds: z.array(z.string()),
+    text: z.string(),
+  });
 
 export const assessmentOutputSchema = z.object({
   results: z.array(
@@ -72,9 +79,9 @@ export const assessmentOutputSchema = z.object({
   seniorityFit: z.enum(['below', 'match', 'above', 'unclear']),
   seniorityReason: z.string(),
   summary: z.string(),
-  strengths: z.array(feedbackItemSchema),
-  improvements: z.array(feedbackItemSchema),
-  recommendations: z.array(feedbackItemSchema),
+  strengths: z.array(feedbackItemSchema()),
+  improvements: z.array(feedbackItemSchema()),
+  recommendations: z.array(feedbackItemSchema()),
 });
 
 type AssessmentOutput = z.infer<typeof assessmentOutputSchema>;

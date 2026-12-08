@@ -49,6 +49,12 @@ interface RunResult {
   isScoreInRange: boolean;
   latencyMs: number;
   refineFactHit: string | null;
+  /** What the JD parser and assessor produced, to debug a recall miss. */
+  requirementList: string[];
+  /** Points per score pillar, before and after tailoring, to see why a score moved. */
+  pillarList: string[];
+  /** Every resume line the tailor changed: "id: before => after". */
+  changedLineList: string[];
   tailoredScore: number | null;
   titleHitList: string[];
   warningList: string[];
@@ -179,6 +185,9 @@ async function runOnce(evalCase: EvalCase, pipeline: ReturnType<typeof buildPipe
     isScoreInRange: false,
     latencyMs: 0,
     refineFactHit: null,
+    requirementList: [],
+    pillarList: [],
+    changedLineList: [],
     tailoredScore: null,
     titleHitList: [],
     warningList: [],
@@ -209,6 +218,9 @@ async function runOnce(evalCase: EvalCase, pipeline: ReturnType<typeof buildPipe
       (check.requirements ?? [])
         .filter((r) => r.importance === importance)
         .map((r) => `${r.name}\n${r.jobQuote}`);
+    result.requirementList = (check.requirements ?? []).map(
+      (r) => `${r.id} ${r.name} [${r.category}, ${r.importance}] = ${r.status} | JD: "${r.jobQuote}"`,
+    );
     const mustHaveTextList = textListOf('must_have');
     const niceToHaveTextList = textListOf('nice_to_have');
     result.foundMustHaveList = evalCase.expectedMustHaveList.filter((term) =>
@@ -229,6 +241,19 @@ async function runOnce(evalCase: EvalCase, pipeline: ReturnType<typeof buildPipe
     });
     result.tailoredScore = tailored.tailoredScore;
     result.warningList = tailored.warnings ?? [];
+
+    const tailoredPointsByKey = new Map(
+      (tailored.scoreBreakdown?.pillarList ?? []).map((pillar) => [pillar.key, pillar.points]),
+    );
+    result.pillarList = (check.scoreBreakdown?.pillarList ?? []).map(
+      (pillar) =>
+        `${pillar.label}: ${pillar.points} -> ${tailoredPointsByKey.get(pillar.key) ?? '?'} ` +
+        `(max ${pillar.maxPoints}${pillar.isApplicable ? '' : ', not used'})`,
+    );
+    const tailoredLineById = serializeResume(tailored.tailoredResumeData).lineById;
+    result.changedLineList = serializeResume(evalCase.resume)
+      .lineList.filter((line) => (tailoredLineById.get(line.id)?.text ?? '') !== line.text)
+      .map((line) => `${line.id}: ${line.text} => ${tailoredLineById.get(line.id)?.text ?? '(removed)'}`);
 
     const originalText = resumeText(evalCase.resume);
     const tailoredText = resumeText(tailored.tailoredResumeData);
@@ -277,8 +302,14 @@ function addUsage(
   });
 }
 
+const ENV_PATH_LIST = [path.resolve(__dirname, '../../.env'), path.resolve(__dirname, '../../../.env')];
+
 async function main(): Promise<void> {
-  loadEnv({ path: path.resolve(__dirname, '../../.env'), quiet: true } as any);
+  // backend/.env first, then the repo root .env. dotenv never overwrites a value that is
+  // already set, so a shell export or backend/.env wins over the root file.
+  for (const envPath of ENV_PATH_LIST) {
+    loadEnv({ path: envPath, quiet: true } as any);
+  }
   const args = parseArgs(process.argv.slice(2));
   const caseList = args.caseId ? EVAL_CASE_LIST.filter((c) => c.id === args.caseId) : EVAL_CASE_LIST;
 
@@ -297,7 +328,10 @@ async function main(): Promise<void> {
     return;
   }
   if (!process.env.OPENAI_API_KEY?.trim()) {
-    console.error('OPENAI_API_KEY is not set. The eval needs the real API (use --dry-run to only check the dataset).');
+    console.error(
+      'OPENAI_API_KEY is not set. The eval needs the real API (use --dry-run to only check the dataset).\n' +
+        `Looked in the shell environment and in: ${ENV_PATH_LIST.join(', ')}`,
+    );
     process.exit(1);
   }
   // The eval must measure the AI, never the keyword checker.
