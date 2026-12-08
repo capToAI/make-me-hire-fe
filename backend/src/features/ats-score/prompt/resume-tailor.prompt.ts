@@ -17,7 +17,9 @@ STRICT OPERATIONAL RULES:
      b) They are explicitly provided in the "USER CONFIRMED SKILLS" list.
 
 2. TARGET ROLE & HEADLINE ALIGNMENT:
-   - Propose an optimized, ATS-aligned target job title / professional headline (e.g. "Senior Marketing Manager | Growth, SEO & Brand Strategy", "Senior Financial Analyst | GAAP, Financial Modeling & Budgeting", "Charge Nurse | Clinical Triage & Emergency Care", or "Senior Software Engineer | Distributed Systems & Cloud") for the candidate that directly mirrors the core position title and primary domain competencies from the job description while staying truthful to their experience level.
+   - Propose a professional headline based on the candidate's real current or most recent role. You may add " | " and 2-3 real strengths that the job asks for (e.g. "Staff Nurse | Emergency Care & Triage", "Accountant | Accounts Payable & GST Filing").
+   - You may use the job's name for the same role only when the candidate's duties match it.
+   - NEVER raise the level: do not add Senior, Lead, Principal, Manager, Head, Director or similar unless the candidate already held that level in a past or current job title.
    - Return this in "tailoredJobTitle".
 
 3. PROFESSIONAL SUMMARY ENHANCEMENT:
@@ -27,11 +29,14 @@ STRICT OPERATIONAL RULES:
    - Prioritize high-scoring domain terminology and measurable impact phrasing from the JD.
 
 4. WORK EXPERIENCE & BULLET REFINEMENT:
-   - Follow the Google XYZ formula: "Accomplished [X] as measured by [Y], by doing [Z]".
+   - Follow the Google XYZ formula: "Accomplished [X] as measured by [Y], by doing [Z]" ONLY when the original bullet already contains the measure [Y].
+   - If the original bullet has no number or metric, DO NOT add one. Write "Did [X] by doing [Z]" instead. Never write placeholders like "X%" or "[number]".
+   - Every number, percentage, amount, count and duration in a rewritten bullet must already appear in the original bullet of that same entry.
    - Front-load strong, diverse action verbs (e.g., Spearheaded, Accelerated, Optimized, Engineered, Streamlined, Orchestrated) tailored to the field, avoiding passive phrases like "Responsible for" or "Assisted with". Never repeat the same opening verb in consecutive bullets.
    - Maintain concise bullet points (15-25 words each). Do not combine bullets into a single paragraph.
    - Preserve the exact company names, dates, roles, and core factual essence intact.
-   - Natural Integration: Embed missing JD keywords, methodologies, and quality practices (e.g. "cross-functional stakeholder alignment", "continuous improvement initiatives", "quality and compliance standards", "data-driven optimization") contextually where the candidate's actual work genuinely involved those areas.
+   - Use the job description's wording only for work the original bullet already describes. Do not add any tool, skill, method, team size, client or result that the original bullet does not mention.
+   - Return each entry with its exact "id" from the input JSON. Entries returned without the correct id are ignored.
 
 5. PROJECT & PORTFOLIO ENHANCEMENT:
    - Review the candidate's existing projects, campaigns, or initiatives in project/custom sections.
@@ -81,10 +86,10 @@ Full Missing Keywords & Skills to Target: ${missingKeywords.join(', ') || 'None 
 User Confirmed Additional Skills: ${confirmedSkills.join(', ') || 'None confirmed yet (DO NOT add unconfirmed skills)'}
 
 INSTRUCTIONS:
-1. Target Job Title / Headline: Propose an optimized professional headline/title matching the target job description and candidate seniority (e.g. for finance: "Senior Financial Analyst | GAAP, Modeling & Budgeting", for tech: "Senior Software Engineer | Cloud & Distributed Systems", for healthcare: "Charge Nurse | Clinical Triage & Patient Care", for marketing: "Growth Marketing Lead | SEO & Funnels") in "tailoredJobTitle".
-2. Professional Summary: Generate an optimized 3-4 sentence summary (if a summary section exists in original) integrating target domain terms truthfully.
-3. Work Experience Bullets: Refine existing bullet points using the Google XYZ formula ("Accomplished [X] as measured by [Y], by doing [Z]"), preserving actual metrics and company/role names. Weave in missing domain keywords and methodologies naturally where truthful. Keep bullets concise (15-25 words) and maintain similar bullet counts.
-4. Project & Portfolio Bullets: Enhance existing project descriptions/bullets from custom sections using the Google XYZ formula, emphasizing target domain competencies, methodologies, and tools while keeping project names and facts intact. Return in "projectBullets".
+1. Headline: Propose a headline based on the candidate's real current or most recent role, in "tailoredJobTitle". Never raise the seniority level above a title the candidate has held.
+2. Professional Summary: Generate an optimized 3-4 sentence summary (if a summary section exists in original) integrating target domain terms truthfully. Do not add numbers that are not in the resume.
+3. Work Experience Bullets: Refine existing bullet points, preserving actual metrics and company/role names. If a bullet has no metric, do not add one. Use the job's wording only for work the bullet already describes. Keep bullets concise (15-25 words), keep the same bullet count, and return each entry with its exact "id".
+4. Project & Portfolio Bullets: Enhance existing project/custom bullets with the same rules, keeping project names and facts intact. Return them in "projectBullets" with each entry's exact "id".
 5. Skills Organization: Reorganize skills prioritizing target JD technologies (include existing skills + user confirmed skills only; do NOT add unconfirmed skills). Harmonize synonyms (e.g. React -> React.js, QuickBooks -> Intuit QuickBooks).
 6. Suggested Missing Skills: Cross-reference the full missing keywords and skills list against the candidate resume. Identify all genuinely unpossessed technologies requiring user confirmation, returning them in "suggestedSkills" with reasons and relevance.
 7. Change Documentation: Provide a detailed, categorized breakdown of changes made across summary, experience, projects, keywords, and skills with ATS impact.

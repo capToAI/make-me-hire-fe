@@ -238,6 +238,10 @@ export interface TailoredResumeResponse {
   missingKeywords?: string[];
   matchedSkills?: string[];
   missingSkills?: string[];
+  /** Engine that produced both scores ("heuristic" = basic keyword checker, AI unavailable). */
+  engine?: "ai" | "heuristic";
+  /** Plain-language notes for the user, e.g. the score went down. */
+  warnings?: string[];
   resumeId: string;
   tailoredResumeId?: string;
   atsEvaluationId?: string;

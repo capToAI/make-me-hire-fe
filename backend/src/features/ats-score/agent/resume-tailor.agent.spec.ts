@@ -3,6 +3,14 @@ import { ResumeTailorAgent } from './resume-tailor.agent';
 import { ResumeTailorTool } from './tools/resume-tailor.tool';
 import { AtsAnalyzerTool } from './tools/ats-analyzer.tool';
 
+// Mocked LLM: each test sets the structured payload the "model" returns.
+const mockLlmInvoke = jest.fn();
+jest.mock('@langchain/openai', () => ({
+  ChatOpenAI: jest.fn().mockImplementation(() => ({
+    withStructuredOutput: () => ({ invoke: mockLlmInvoke }),
+  })),
+}));
+
 describe('ResumeTailorAgent', () => {
   let agent: ResumeTailorAgent;
   let tailorTool: ResumeTailorTool;
@@ -146,5 +154,112 @@ describe('ResumeTailorAgent', () => {
     expect(skillsWithConfirmed).not.toContain('Kubernetes');
 
     process.env.OPENAI_API_KEY = originalKey;
+  });
+
+  describe('merging AI output (mocked LLM)', () => {
+    const resumeWithSameRoles = {
+      sectionOrder: ['basic-1', 'skills-1', 'exp-1'],
+      sections: {
+        'basic-1': {
+          id: 'basic-1',
+          type: 'basic',
+          visible: true,
+          data: { name: 'Sam', jobTitle: 'Engineer', email: 'sam@example.com' },
+        },
+        'skills-1': {
+          id: 'skills-1',
+          type: 'skills',
+          visible: true,
+          data: { items: ['React', 'JavaScript', 'HTML5'] },
+        },
+        'exp-1': {
+          id: 'exp-1',
+          type: 'experience',
+          visible: true,
+          data: {
+            entries: [
+              { id: 'exp-a', company: 'Acme', role: 'Engineer', bullets: ['Built Acme dashboards.'] },
+              { id: 'exp-b', company: 'Beta', role: 'Engineer', bullets: ['Maintained Beta billing.'] },
+            ],
+          },
+        },
+      },
+    };
+
+    let originalKey: string | undefined;
+
+    beforeEach(() => {
+      originalKey = process.env.OPENAI_API_KEY;
+      process.env.OPENAI_API_KEY = 'test-key';
+      mockLlmInvoke.mockReset();
+    });
+
+    afterEach(() => {
+      process.env.OPENAI_API_KEY = originalKey;
+    });
+
+    it('applies bullets by entry id only, even when two jobs share a role title', async () => {
+      mockLlmInvoke.mockResolvedValue({
+        experienceBullets: [
+          { id: 'exp-a', company: 'Acme', role: 'Engineer', bullets: ['Built Acme dashboards in React.'] },
+          // No id: must NOT be applied to exp-b through the shared role name or position.
+          { id: '', company: 'Beta', role: 'Engineer', bullets: ['Wrong bullet for Beta.'] },
+        ],
+        tailoredSkills: ['React', 'JavaScript', 'HTML5'],
+        changes: { summary: [], experience: [], projects: [], keywords: [], skills: [] },
+        suggestedSkills: [],
+      });
+
+      const result = await agent.tailorResume(resumeWithSameRoles, 'React engineer job', {});
+      const entries = result.tailoredResumeData.sections['exp-1'].data.entries;
+
+      expect(entries[0].bullets).toEqual(['Built Acme dashboards in React.']);
+      expect(entries[1].bullets).toEqual(['Maintained Beta billing.']);
+      // The skipped entry is reported to the user, not dropped silently.
+      expect(result.warnings).toEqual([
+        expect.stringContaining('1 entry was not updated'),
+      ]);
+    });
+
+    it('rejects a longer product the candidate does not have and never drops original skills', async () => {
+      mockLlmInvoke.mockResolvedValue({
+        experienceBullets: [],
+        tailoredSkills: ['React Native', 'JavaScript'],
+        changes: { summary: [], experience: [], projects: [], keywords: [], skills: [] },
+        suggestedSkills: [],
+      });
+
+      const result = await agent.tailorResume(resumeWithSameRoles, 'React Native job', {});
+      const skills: string[] = result.tailoredResumeData.sections['skills-1'].data.items;
+
+      expect(skills).not.toContain('React Native');
+      expect(skills).toEqual(expect.arrayContaining(['React', 'JavaScript', 'HTML5']));
+    });
+
+    it('drops empty change items instead of inventing text, and adds no "+10 pts" claim', async () => {
+      mockLlmInvoke.mockResolvedValue({
+        tailoredJobTitle: 'Frontend Engineer',
+        experienceBullets: [],
+        tailoredSkills: ['React'],
+        changes: {
+          summary: [{ title: 'Empty item' }],
+          experience: ['Reworded the Acme bullet to mention React'],
+          projects: [],
+          keywords: [],
+          skills: [],
+        },
+        suggestedSkills: [],
+      });
+
+      const result = await agent.tailorResume(resumeWithSameRoles, 'Frontend job', {});
+      const allChangeText = JSON.stringify(result.changes);
+
+      expect(result.changes.summary.some((c) => c.title === 'Empty item')).toBe(false);
+      expect(result.changes.experience[0].description).toBe(
+        'Reworded the Acme bullet to mention React',
+      );
+      expect(allChangeText).not.toContain('+10');
+      expect(allChangeText).not.toContain('Aligned keyword');
+    });
   });
 });

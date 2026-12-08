@@ -9,7 +9,6 @@ import {
   buildAtsCheckUserPrompt,
 } from '../prompt/ats-check.prompt';
 import { AtsAnalyzerTool } from './tools/ats-analyzer.tool';
-import { AtsMatchRank } from '../models/ats-score-response.dto';
 import { isSkillCoveredByCandidate } from '../utils/skill-aliases';
 
 /**
@@ -57,7 +56,17 @@ const atsAnalysisZodSchema = z.object({
     .describe('2 to 4 actionable recommendations for tailoring the resume'),
 });
 
-export type AtsAnalysisData = z.infer<typeof atsAnalysisZodSchema>;
+/**
+ * Which engine produced a result: the LLM, or the rule-based heuristic analyzer.
+ * Scores from different engines are not comparable with each other.
+ */
+export type AtsEngine = 'ai' | 'heuristic';
+
+export type AtsAnalysisData = z.infer<typeof atsAnalysisZodSchema> & {
+  engine: AtsEngine;
+};
+
+type AtsAnalysisLlmOutput = z.infer<typeof atsAnalysisZodSchema>;
 
 /**
  * LangChain-powered AI Agent dedicated to conducting ATS resume evaluations.
@@ -89,7 +98,7 @@ export class AtsCheckAgent {
       this.logger.warn(
         'OPENAI_API_KEY not configured. Falling back to deterministic heuristic ATS analysis.',
       );
-      return this.analyzerTool.analyzeDeterministically(
+      return this.analyzeWithHeuristic(
         resumeText,
         jobDescription,
         metadata,
@@ -104,7 +113,10 @@ export class AtsCheckAgent {
 
       const model = new ChatOpenAI({
         modelName: process.env.OPENAI_MODEL || 'gpt-4o-mini',
-        temperature: 0.1,
+        // Scoring must be repeatable: same resume + same JD should give the same result.
+        // Temperature 0 plus a fixed seed reduces (but does not remove) run-to-run noise.
+        temperature: 0,
+        modelKwargs: { seed: 42 },
         openAIApiKey: apiKey,
       });
 
@@ -116,7 +128,7 @@ export class AtsCheckAgent {
       const result = (await structuredLlm.invoke([
         new SystemMessage(ATS_CHECK_SYSTEM_PROMPT),
         new HumanMessage(buildAtsCheckUserPrompt(resumeText, jobDescription)),
-      ])) as AtsAnalysisData;
+      ])) as AtsAnalysisLlmOutput;
 
       if (!result || typeof result.score !== 'number') {
         throw new Error('LLM returned an invalid or empty ATS score analysis.');
@@ -167,7 +179,8 @@ export class AtsCheckAgent {
 
       return {
         score: clampedScore,
-        rank: (result.rank as AtsMatchRank) || derivedRank,
+        // Always derive the rank from the score in code, so the two can never disagree.
+        rank: derivedRank,
         summary: result.summary.trim(),
         matchedKeywords,
         missingKeywords,
@@ -176,18 +189,41 @@ export class AtsCheckAgent {
         strengths: result.strengths || [],
         improvements: result.improvements || [],
         recommendations: result.recommendations || [],
+        engine: 'ai',
       };
     } catch (error) {
       this.logger.error(
         `ATS agent LLM invocation failed: ${error instanceof Error ? error.message : 'Unknown error'}. Utilizing heuristic analyzer fallback.`,
       );
-      // Seamlessly fall back to deterministic analyzer rather than breaking user experience
-      return this.analyzerTool.analyzeDeterministically(
+      // Fall back to the deterministic analyzer. The result is flagged as 'heuristic'
+      // so callers never compare it with an AI-produced score.
+      return this.analyzeWithHeuristic(
         resumeText,
         jobDescription,
         metadata,
         candidateExplicitSkills,
       );
     }
+  }
+
+  /**
+   * Runs the rule-based analyzer directly. Used for the no-API-key fallback and when
+   * two scores must come from the same engine to be compared.
+   */
+  analyzeWithHeuristic(
+    resumeText: string,
+    jobDescription: string,
+    metadata?: { name?: string; position?: string },
+    candidateExplicitSkills: string[] = [],
+  ): AtsAnalysisData {
+    return {
+      ...this.analyzerTool.analyzeDeterministically(
+        resumeText,
+        jobDescription,
+        metadata,
+        candidateExplicitSkills,
+      ),
+      engine: 'heuristic',
+    };
   }
 }

@@ -185,12 +185,55 @@ describe('AtsScoreService', () => {
       });
 
       expect(result).toBeDefined();
-      expect(result.tailoredScore).toBeGreaterThanOrEqual(result.originalScore);
+      expect(result.tailoredScore).toBeGreaterThanOrEqual(0);
       expect(result.tailoredScore).toBeLessThanOrEqual(100);
       // The rank must always be exactly what getRankFromScore derives from the
       // reported score — no independently-computed score/rank pair.
       expect(result.tailoredRank).toBe(analyzerTool.getRankFromScore(result.tailoredScore));
+      expect(result.originalRank).toBe(analyzerTool.getRankFromScore(result.originalScore));
       expect(result.scoreDifference).toBe(result.tailoredScore - result.originalScore);
+    });
+
+    it('reports which engine scored the resume and warns when it was the heuristic', async () => {
+      const originalKey = process.env.OPENAI_API_KEY;
+      delete process.env.OPENAI_API_KEY;
+
+      const result = await service.tailorResume(mockUser, {
+        resumeId: 'resume-uuid-1',
+        jobDescription:
+          'We are looking for a Senior Software Engineer with TypeScript, NestJS, React, and AWS experience.',
+      });
+
+      expect(result.engine).toBe('heuristic');
+      expect(result.warnings?.some((w) => w.includes('basic keyword checker'))).toBe(true);
+
+      process.env.OPENAI_API_KEY = originalKey;
+    });
+
+    it('rejects an atsEvaluationId that belongs to another user', async () => {
+      mockAtsEvaluationRepo.findOne!.mockResolvedValueOnce({ id: 'eval-other', userId: 99 });
+
+      await expect(
+        service.tailorResume(mockUser, {
+          resumeId: 'resume-uuid-1',
+          jobDescription: 'Software Engineer with TypeScript and React experience.',
+          atsEvaluationId: 'eval-other',
+        }),
+      ).rejects.toThrow(ForbiddenException);
+      expect(mockResumeRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('still tailors when the atsEvaluationId no longer exists, but does not link it', async () => {
+      const result = await service.tailorResume(mockUser, {
+        resumeId: 'resume-uuid-1',
+        jobDescription: 'Software Engineer with TypeScript and React experience.',
+        atsEvaluationId: 'eval-missing',
+      });
+
+      expect(result.atsEvaluationId).toBeUndefined();
+      expect(mockResumeRepo.create).toHaveBeenCalledWith(
+        expect.objectContaining({ ats_evaluation_id: null }),
+      );
     });
   });
 

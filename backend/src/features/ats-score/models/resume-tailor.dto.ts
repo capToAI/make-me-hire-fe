@@ -160,6 +160,18 @@ export class TailoredResumeResponseDto {
   @ApiPropertyOptional({ description: 'Missing skills identified from ATS evaluation', type: [String] })
   missingSkills?: string[];
 
+  @ApiPropertyOptional({
+    description: 'Engine that produced both scores. Scores are always from the same engine.',
+    enum: ['ai', 'heuristic'],
+  })
+  engine?: 'ai' | 'heuristic';
+
+  @ApiPropertyOptional({
+    description: 'Plain-language notes for the user (e.g. score went down, AI unavailable)',
+    type: [String],
+  })
+  warnings?: string[];
+
   @ApiProperty({ description: 'Target resume UUID' })
   resumeId!: string;
 

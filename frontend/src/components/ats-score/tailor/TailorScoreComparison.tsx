@@ -52,9 +52,13 @@ export function TailorScoreComparison({
               <TrendingUp className="h-3.5 w-3.5" />
               <span className="text-xs font-black">+{scoreDifference} pts</span>
             </div>
-          ) : (
+          ) : isUnchanged ? (
             <div className="flex items-center gap-1 rounded-xl bg-slate-200 px-2.5 py-1 text-slate-700">
-              <span className="text-xs font-bold">Optimized</span>
+              <span className="text-xs font-bold">No gain</span>
+            </div>
+          ) : (
+            <div className="flex items-center gap-1 rounded-xl bg-rose-100 px-2.5 py-1 text-rose-700">
+              <span className="text-xs font-bold">{scoreDifference} pts</span>
             </div>
           )}
         </div>

@@ -30,6 +30,9 @@ export function getStemmedSkill(skill: string): string {
   let clean = skill
     .toLowerCase()
     .trim()
+    // Strip a trailing version only when it is a separate word ("Python 3", "Vue v3", "Java 17+").
+    // Digits inside a token are part of the name and must stay ("S3", "EC2", "Web3").
+    .replace(/\s+v?\d+(?:\.\d+)*\+?$/i, '')
     .replace(/[^a-z0-9+#]/g, '');
 
   // Guard distinct isolated words from stem collisions (e.g. Java vs JavaScript, Go vs Django)
@@ -38,11 +41,12 @@ export function getStemmedSkill(skill: string): string {
     return clean;
   }
 
-  // Strip common tool suffixes
-  clean = clean
-    .replace(/(?:js|css|apis?|sql|framework)$/i, '')
-    .replace(/\s*(?:v?\d+(?:\.\d+)?|\d+\+?)$/i, '') // strip trailing version numbers like 2+, 3.0
-    .trim();
+  // Strip common tool suffixes, but only when a meaningful root remains
+  // (so "MySQL" and "NoSQL" are not reduced to "my" and "no").
+  const withoutSuffix = clean.replace(/(?:js|css|apis?|sql|framework)$/i, '');
+  if (withoutSuffix.length >= 3) {
+    clean = withoutSuffix;
+  }
 
   return clean || normalizeSkillString(skill);
 }
@@ -73,35 +77,37 @@ export function getCanonicalSkillId(skill: string): string {
 }
 
 /**
- * Helper to determine if a multi-word or compound skill phrase cleanly contains another
- * without false positives on distinct short words (e.g. Java vs JavaScript).
+ * Directional containment check: does the candidate's (longer) phrase contain the
+ * target skill as whole words? "Advanced Excel" contains "Excel", so a candidate
+ * listing "Advanced Excel" covers a job asking for "Excel". The reverse is never
+ * true: a candidate listing "React" does not cover a job asking for "React Native".
  */
-function isPhraseContainedSafely(phraseA: string, phraseB: string): boolean {
-  if (!phraseA || !phraseB) return false;
-  const a = phraseA.toLowerCase().trim();
-  const b = phraseB.toLowerCase().trim();
-  if (a === b) return true;
-  if (a.length < 3 || b.length < 3) return false;
+function doesPhraseContainSkill(containerPhrase: string, containedSkill: string): boolean {
+  if (!containerPhrase || !containedSkill) return false;
+  const container = normalizeSkillString(containerPhrase);
+  const contained = normalizeSkillString(containedSkill);
+  if (container === contained) return true;
+  if (contained.length < 3 || container.length <= contained.length) return false;
 
   const strictIsolated = new Set(['java', 'javascript', 'go', 'c', 'c++', 'c#', 'r', 'rust']);
-  if (strictIsolated.has(a) || strictIsolated.has(b)) {
+  if (strictIsolated.has(contained)) {
     return false;
   }
 
-  const shorter = a.length <= b.length ? a : b;
-  const longer = a.length <= b.length ? b : a;
-
-  const escaped = shorter.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const escaped = contained.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const boundaryRegex = new RegExp(`(?:^|[^a-zA-Z0-9])${escaped}(?:$|[^a-zA-Z0-9])`, 'i');
-  return boundaryRegex.test(longer);
+  return boundaryRegex.test(container);
 }
 
 /**
- * Checks if two skill names are equivalent dynamically through:
+ * Checks if two skill names are the same skill (symmetric) through:
  * 1. Normalized text equality
  * 2. Stemmed root equality (React.js == React, Tailwind CSS == Tailwind)
  * 3. Dynamic acronym matching (AWS == Amazon Web Services, GAAP == Generally Accepted Accounting Principles)
- * 4. Safe word-boundary phrase containment
+ * 4. Single-word spelling variants with a short suffix (Postgres == PostgreSQL)
+ *
+ * Phrase containment is NOT equivalence ("React" != "React Native", "Azure" != "Azure DevOps");
+ * see isSkillCoveredByCandidate for the one-directional coverage check.
  */
 export function areSkillsEquivalent(skillA: string, skillB: string): boolean {
   if (!skillA || !skillB) return false;
@@ -137,13 +143,15 @@ export function areSkillsEquivalent(skillA: string, skillB: string): boolean {
   if ((cleanShorter === 'ts' && longer === 'typescript') || (cleanShorter === 'js' && longer === 'javascript')) {
     return true;
   }
-  if (longer.startsWith(shorter) && shorter.length >= 5) {
-    // e.g. postgresql starts with postgres
-    return true;
-  }
-
-  // 3. Word-boundary containment (e.g. "Advanced Excel" contains "Excel")
-  if (isPhraseContainedSafely(normA, normB)) {
+  // Single-word spelling variant with a short suffix (e.g. "postgres" -> "postgresql").
+  // Multi-word phrases are excluded so a product family never matches its base word.
+  const isSingleWord = !/\s/.test(longer);
+  if (
+    isSingleWord &&
+    shorter.length >= 5 &&
+    longer.startsWith(shorter) &&
+    longer.length - shorter.length <= 3
+  ) {
     return true;
   }
 
@@ -152,7 +160,9 @@ export function areSkillsEquivalent(skillA: string, skillB: string): boolean {
 
 /**
  * Determines whether a given job description skill is covered by any of the candidate's skills.
- * Evaluates dynamic equivalence across exact, stemmed, acronym, or phrase containment matches.
+ * Coverage is one-directional: an equivalent skill covers it, and so does a longer candidate
+ * phrase that contains it ("Advanced Excel" covers "Excel"). A shorter candidate skill never
+ * covers a longer target ("React" does not cover "React Native").
  */
 export function isSkillCoveredByCandidate(
   targetSkill: string,
@@ -162,8 +172,10 @@ export function isSkillCoveredByCandidate(
     return false;
   }
 
-  return candidateSkills.some((candidateSkill) =>
-    areSkillsEquivalent(targetSkill, candidateSkill),
+  return candidateSkills.some(
+    (candidateSkill) =>
+      areSkillsEquivalent(targetSkill, candidateSkill) ||
+      doesPhraseContainSkill(candidateSkill, targetSkill),
   );
 }
 

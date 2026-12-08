@@ -114,6 +114,13 @@ export class AtsScoreResponseDto {
   recommendations!: string[];
 
   @ApiProperty({
+    description: 'Engine that produced this score: the AI model or the basic keyword checker',
+    enum: ['ai', 'heuristic'],
+    required: false,
+  })
+  engine?: 'ai' | 'heuristic';
+
+  @ApiProperty({
     description: 'UUID of the analyzed resume',
     example: 'd9b2d63d-a233-4f9e-9d2a-4a6c4c95f123',
   })

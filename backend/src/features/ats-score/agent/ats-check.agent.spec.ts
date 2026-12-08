@@ -60,6 +60,8 @@ describe('AtsCheckAgent', () => {
     expect(result.missingSkills).not.toContain('TypeScript');
     expect(result.missingKeywords.map((k) => k.toLowerCase())).not.toContain('react');
     expect(result.missingSkills).toContain('Docker');
+    expect(result.engine).toBe('heuristic');
+    expect(result.rank).toBe(tool.getRankFromScore(result.score));
 
     process.env.OPENAI_API_KEY = originalKey;
   });

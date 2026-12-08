@@ -49,6 +49,24 @@ describe('Skill Aliases Utility', () => {
       expect(areSkillsEquivalent('Docker', 'Kubernetes')).toBe(false);
       expect(areSkillsEquivalent('Java', 'JavaScript')).toBe(false);
     });
+
+    it('does not equate a product with a longer product of the same family', () => {
+      expect(areSkillsEquivalent('React', 'React Native')).toBe(false);
+      expect(areSkillsEquivalent('Azure', 'Azure DevOps')).toBe(false);
+      expect(areSkillsEquivalent('Oracle', 'Oracle Cloud')).toBe(false);
+    });
+
+    it('keeps digits that are part of a name, but strips a separate version word', () => {
+      expect(areSkillsEquivalent('S3', 'SQS')).toBe(false);
+      expect(areSkillsEquivalent('EC2', 'ECS')).toBe(false);
+      expect(areSkillsEquivalent('Python 3', 'Python')).toBe(true);
+      expect(areSkillsEquivalent('Vue v3', 'Vue.js')).toBe(true);
+    });
+
+    it('does not shrink MySQL or NoSQL to a two-letter root', () => {
+      expect(areSkillsEquivalent('MySQL', 'NoSQL')).toBe(false);
+      expect(areSkillsEquivalent('MySQL', 'MySQL')).toBe(true);
+    });
   });
 
   describe('isSkillCoveredByCandidate', () => {
@@ -74,6 +92,17 @@ describe('Skill Aliases Utility', () => {
       expect(isSkillCoveredByCandidate('Docker', candidateSkills)).toBe(false);
       expect(isSkillCoveredByCandidate('AWS', candidateSkills)).toBe(false);
       expect(isSkillCoveredByCandidate('GraphQL', candidateSkills)).toBe(false);
+    });
+
+    it('lets a longer candidate phrase cover a shorter job skill', () => {
+      expect(isSkillCoveredByCandidate('Excel', ['Advanced Excel'])).toBe(true);
+      expect(isSkillCoveredByCandidate('Patient Care', ['Critical Patient Care'])).toBe(true);
+    });
+
+    it('never lets a shorter candidate skill cover a longer job skill', () => {
+      expect(isSkillCoveredByCandidate('React Native', ['React'])).toBe(false);
+      expect(isSkillCoveredByCandidate('Azure DevOps', ['Azure'])).toBe(false);
+      expect(isSkillCoveredByCandidate('Azure DevOps', ['DevOps'])).toBe(false);
     });
   });
 

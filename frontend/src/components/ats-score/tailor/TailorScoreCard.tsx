@@ -34,6 +34,8 @@ export function TailorScoreCard({
 }: TailorScoreCardProps) {
   const stagedCount = stagedSkillList.length;
   const tone = getScoreTone(tailoredResult.tailoredScore);
+  // Real change in score. It can be negative or zero: the backend no longer hides a drop.
+  const scoreDifference = tailoredResult.scoreDifference;
 
   const renderMissingSection = () => {
     if (isSkillsLocked) {
@@ -195,8 +197,16 @@ export function TailorScoreCard({
               {tailoredResult.tailoredScore}
             </span>
             <span className="text-base font-bold text-mh-muted">/100</span>
-            <span className="ml-1 rounded-full border border-mh-good-line bg-mh-good-tint px-2.5 py-0.5 text-sm font-bold text-mh-good-ink">
-              +{tailoredResult.scoreDifference}
+            <span
+              className={`ml-1 rounded-full border px-2.5 py-0.5 text-sm font-bold ${
+                scoreDifference > 0
+                  ? "border-mh-good-line bg-mh-good-tint text-mh-good-ink"
+                  : scoreDifference < 0
+                    ? "border-mh-danger-line bg-mh-danger-tint text-mh-danger-ink"
+                    : "border-mh-line bg-mh-soft text-mh-muted"
+              }`}
+            >
+              {scoreDifference > 0 ? `+${scoreDifference}` : scoreDifference}
             </span>
           </div>
         </div>
@@ -206,12 +216,15 @@ export function TailorScoreCard({
           role="img"
           aria-label={`Score went from ${tailoredResult.originalScore} to ${tailoredResult.tailoredScore} out of 100`}
         >
+          {/* Base part = the lower of the two scores; green part = gain only (never negative). */}
           <div
-            style={{ width: `${tailoredResult.originalScore}%` }}
+            style={{
+              width: `${Math.min(tailoredResult.originalScore, tailoredResult.tailoredScore)}%`,
+            }}
             className="h-full bg-mh-ink transition-[width] duration-500"
           />
           <div
-            style={{ width: `${tailoredResult.scoreDifference}%` }}
+            style={{ width: `${Math.max(0, scoreDifference)}%` }}
             className="h-full bg-mh-good transition-[width] duration-500"
           />
         </div>

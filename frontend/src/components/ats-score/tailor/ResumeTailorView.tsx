@@ -33,6 +33,12 @@ export function ResumeTailorView({
   const [isJobDescExpanded, setIsJobDescExpanded] = useState(false);
   const [isChangesExpanded, setIsChangesExpanded] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  // Warnings from the backend (e.g. score went down). Dismissed per result: a new
+  // result object brings its warnings back.
+  const [dismissedWarningsFor, setDismissedWarningsFor] =
+    useState<TailoredResumeResponse | null>(null);
+  const warningList =
+    dismissedWarningsFor === tailoredResult ? [] : (tailoredResult.warnings ?? []);
 
   // Check if skills have already been integrated into tailoredResult (one-time lock)
   const isSkillsAlreadyTailored = useMemo(() => {
@@ -138,6 +144,15 @@ export function ResumeTailorView({
           title="Tailoring Notice"
           message={errorMessage}
           onClickDismiss={() => setErrorMessage(null)}
+        />
+      )}
+
+      {warningList.length > 0 && (
+        <NoticeBanner
+          variant="warning"
+          title="Please review"
+          message={warningList.join(" ")}
+          onClickDismiss={() => setDismissedWarningsFor(tailoredResult)}
         />
       )}
 

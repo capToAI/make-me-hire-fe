@@ -16,16 +16,18 @@ import {
 } from '../models/resume-tailor.dto';
 import { isSkillCoveredByCandidate } from '../utils/skill-aliases';
 
+// Change items are shown to the user as "what the AI changed". Never invent text here:
+// missing fields stay empty and empty items are dropped in mapChanges.
 const flexibleChangeItemSchema = z.union([
   z.string().transform((val) => ({
-    title: val,
-    description: `Aligned keyword '${val}' with target requirements`,
-    impact: 'Improves ATS keyword match and relevance score',
+    title: '',
+    description: val,
+    impact: '',
   })),
   z.record(z.any()).transform((obj) => ({
-    title: String(obj.title || obj.name || obj.headline || 'Improvement'),
-    description: String(obj.description || obj.details || obj.desc || 'Optimized for target job description'),
-    impact: String(obj.impact || obj.reason || 'Enhances ATS scannability and recruiter appeal'),
+    title: String(obj.title || obj.name || obj.headline || ''),
+    description: String(obj.description || obj.details || obj.desc || ''),
+    impact: String(obj.impact || obj.reason || ''),
   })),
 ]);
 
@@ -59,7 +61,9 @@ const resumeTailorZodSchema = z.object({
   experienceBullets: z
     .array(
       z.object({
-        id: z.string().optional().default('').describe('Original experience entry id'),
+        // Kept lenient so one missing id does not fail the whole call; entries without a
+        // matching id are skipped and counted (see appliedEntryIdSet below).
+        id: z.string().optional().default('').describe('Exact "id" of this experience entry, copied from the input JSON. Required.'),
         company: z.string().optional().default('').describe('Original company name (must remain identical)'),
         role: z.string().optional().default('').describe('Original job role (must remain identical)'),
         bullets: z.array(z.string()).default([]).describe('Enhanced bullet points with active verbs and JD keywords'),
@@ -70,7 +74,7 @@ const resumeTailorZodSchema = z.object({
   projectBullets: z
     .array(
       z.object({
-        id: z.string().optional().default('').describe('Original project/custom entry id'),
+        id: z.string().optional().default('').describe('Exact "id" of this project/custom entry, copied from the input JSON. Required.'),
         heading: z.string().optional().default('').describe('Original project heading (must remain identical)'),
         bullets: z.array(z.string()).default([]).describe('Enhanced bullet points emphasizing target domain competencies, methodologies, and impact'),
       }),
@@ -100,6 +104,8 @@ export interface TailoredAgentResult {
   tailoredResumeData: Record<string, any>;
   changes: TailoredChangesGroupDto;
   suggestedSkills: SuggestedSkillItem[];
+  /** Plain-language notes for the user, e.g. some entries could not be updated. */
+  warnings?: string[];
 }
 
 @Injectable()
@@ -217,51 +223,30 @@ export class ResumeTailorAgent {
         }
       }
 
-      // 2. Merge experience bullets safely matching entry IDs, company, or role
+      // 2. Merge experience bullets by entry id ONLY.
+      // Matching by company, role or array position can put one job's bullets on another
+      // job (e.g. two jobs with the same role title). If the id does not match, the entry
+      // keeps its original bullets.
+      const appliedEntryIdSet = new Set<string>();
       if (Array.isArray(result.experienceBullets)) {
-        const bulletsMap = new Map<string, string[]>();
-        const bulletsByCompanyOrRole = new Map<string, string[]>();
-        result.experienceBullets.forEach((item) => {
-          if (item && Array.isArray(item.bullets) && item.bullets.length > 0) {
-            if (item.id) bulletsMap.set(item.id, item.bullets);
-            if (item.company) bulletsByCompanyOrRole.set(item.company.toLowerCase().trim(), item.bullets);
-            if (item.role) bulletsByCompanyOrRole.set(item.role.toLowerCase().trim(), item.bullets);
-          }
-        });
+        const bulletsById = this.buildBulletsByIdMap(result.experienceBullets);
 
         for (const secId of sectionOrder) {
           const section = sections[secId];
           if (section?.type === 'experience' && Array.isArray(section.data?.entries)) {
-            section.data.entries.forEach((entry: any, index: number) => {
-              if (bulletsMap.has(entry.id)) {
-                entry.bullets = bulletsMap.get(entry.id)!;
-              } else if (entry.company && bulletsByCompanyOrRole.has(entry.company.toLowerCase().trim())) {
-                entry.bullets = bulletsByCompanyOrRole.get(entry.company.toLowerCase().trim())!;
-              } else if (entry.role && bulletsByCompanyOrRole.has(entry.role.toLowerCase().trim())) {
-                entry.bullets = bulletsByCompanyOrRole.get(entry.role.toLowerCase().trim())!;
-              } else if (result.experienceBullets && result.experienceBullets[index]?.bullets?.length) {
-                entry.bullets = result.experienceBullets[index].bullets;
+            section.data.entries.forEach((entry: any) => {
+              if (entry?.id && bulletsById.has(entry.id)) {
+                entry.bullets = bulletsById.get(entry.id)!;
+                appliedEntryIdSet.add(entry.id);
               }
             });
           }
         }
       }
 
-      // 3. Merge project / custom bullets safely matching entry IDs or headings
+      // 3. Merge project / custom bullets by entry id ONLY (same reason as above).
       if (Array.isArray(result.projectBullets) && result.projectBullets.length > 0) {
-        const projectById = new Map<string, string[]>();
-        const projectByHeading = new Map<string, string[]>();
-
-        result.projectBullets.forEach((item) => {
-          if (Array.isArray(item.bullets) && item.bullets.length > 0) {
-            if (item.id) {
-              projectById.set(item.id, item.bullets);
-            }
-            if (item.heading) {
-              projectByHeading.set(item.heading.toLowerCase().trim(), item.bullets);
-            }
-          }
-        });
+        const projectBulletsById = this.buildBulletsByIdMap(result.projectBullets);
 
         for (const secId of sectionOrder) {
           const section = sections[secId];
@@ -270,15 +255,32 @@ export class ResumeTailorAgent {
             Array.isArray(section.data?.entries)
           ) {
             section.data.entries.forEach((entry: any) => {
-              const nameOrHeading = (entry.name || entry.heading || '').toLowerCase().trim();
-              if (entry.id && projectById.has(entry.id)) {
-                entry.bullets = projectById.get(entry.id)!;
-              } else if (nameOrHeading && projectByHeading.has(nameOrHeading)) {
-                entry.bullets = projectByHeading.get(nameOrHeading)!;
+              if (entry?.id && projectBulletsById.has(entry.id)) {
+                entry.bullets = projectBulletsById.get(entry.id)!;
+                appliedEntryIdSet.add(entry.id);
               }
             });
           }
         }
+      }
+
+      // Count AI entries that had new bullets but no matching id. Their resume entries
+      // keep the original bullets; tell the user instead of failing silently.
+      const agentWarnings: string[] = [];
+      const proposedEntryList = [
+        ...(result.experienceBullets || []),
+        ...(result.projectBullets || []),
+      ].filter((item) => Array.isArray(item?.bullets) && item.bullets.length > 0);
+      const skippedEntryCount = proposedEntryList.filter(
+        (item) => !item.id || !appliedEntryIdSet.has(item.id.trim()),
+      ).length;
+      this.logger.log(
+        `Tailor bullet merge: ${appliedEntryIdSet.size} entries updated, ${skippedEntryCount} skipped (no matching id).`,
+      );
+      if (skippedEntryCount > 0) {
+        agentWarnings.push(
+          `${skippedEntryCount} ${skippedEntryCount === 1 ? 'entry was' : 'entries were'} not updated because the AI could not match ${skippedEntryCount === 1 ? 'it' : 'them'} to your resume. ${skippedEntryCount === 1 ? 'It keeps' : 'They keep'} the original text.`,
+        );
       }
 
       // Collect all candidate original skills from all sections
@@ -326,6 +328,17 @@ export class ResumeTailorAgent {
             confirmedSkills.forEach((cs) => {
               if (!verifiedSkills.some((vs) => vs.toLowerCase() === cs.toLowerCase())) {
                 verifiedSkills.push(cs);
+              }
+            });
+
+            // The AI may only reorder or rename skills, never drop them. Any original
+            // skill it left out goes back at the end of the list.
+            const originalItems: string[] = Array.isArray(origSec?.data?.items)
+              ? origSec.data.items
+              : [];
+            originalItems.forEach((orig) => {
+              if (!isSkillCoveredByCandidate(orig, verifiedSkills)) {
+                verifiedSkills.push(orig);
               }
             });
 
@@ -394,21 +407,43 @@ export class ResumeTailorAgent {
         }
       }
 
+      // Keep only change items with real content. No placeholder text is invented.
       const mapChanges = (items?: any[]): TailorChangeItem[] => {
         if (!Array.isArray(items)) return [];
-        return items.map((item) => ({
-          title: String(item?.title || 'Improvement'),
-          description: String(item?.description || ''),
-          impact: String(item?.impact || 'Enhances ATS compatibility'),
-        }));
+        return items
+          .map((item) =>
+            typeof item === 'string'
+              ? { title: '', description: item.trim(), impact: '' }
+              : {
+                  title: String(item?.title || '').trim(),
+                  description: String(item?.description || '').trim(),
+                  impact: String(item?.impact || '').trim(),
+                },
+          )
+          .filter((item) => item.description.length > 0)
+          .map((item) => ({
+            ...item,
+            title: item.title || 'Update',
+          }));
       };
 
       const summaryChanges = mapChanges(result.changes?.summary);
       if (headlineChanged && result.tailoredJobTitle) {
         summaryChanges.unshift({
-          title: 'Target Professional Headline Alignment',
-          description: `Aligned professional title from "${previousHeadline || 'General'}" to "${result.tailoredJobTitle.trim()}".`,
-          impact: 'Directly secures title-alignment match points (+10 pts) in ATS screening algorithms.',
+          title: 'Professional headline updated',
+          description: `Changed your headline from "${previousHeadline || '(empty)'}" to "${result.tailoredJobTitle.trim()}".`,
+          impact: 'Uses the wording of the target role so your headline is easier to match.',
+        });
+      }
+
+      const skillChanges = mapChanges(result.changes?.skills);
+      if (confirmedSkills.length > 0) {
+        // The frontend relies on the word "confirmed" in this title to know that the
+        // user's confirmed skills have already been added.
+        skillChanges.unshift({
+          title: 'User-confirmed skills added',
+          description: `Added the skills you confirmed: ${confirmedSkills.join(', ')}.`,
+          impact: 'These job requirements now appear in your skills section.',
         });
       }
 
@@ -419,9 +454,10 @@ export class ResumeTailorAgent {
           experience: mapChanges(result.changes?.experience),
           projects: mapChanges(result.changes?.projects),
           keywords: mapChanges(result.changes?.keywords),
-          skills: mapChanges(result.changes?.skills),
+          skills: skillChanges,
         },
         suggestedSkills,
+        warnings: agentWarnings,
       };
     } catch (error) {
       this.logger.error(
@@ -434,5 +470,25 @@ export class ResumeTailorAgent {
         rejectedSkills,
       );
     }
+  }
+
+  /**
+   * Builds a map of entry id -> new bullets from the AI output. Items without an id
+   * or without bullets are ignored, so those entries keep their original bullets.
+   */
+  private buildBulletsByIdMap(
+    itemList: Array<{ id?: string; bullets?: string[] }>,
+  ): Map<string, string[]> {
+    const bulletsById = new Map<string, string[]>();
+    itemList.forEach((item) => {
+      const id = item?.id?.trim();
+      const bullets = Array.isArray(item?.bullets)
+        ? item.bullets.map((b) => String(b).trim()).filter(Boolean)
+        : [];
+      if (id && bullets.length > 0) {
+        bulletsById.set(id, bullets);
+      }
+    });
+    return bulletsById;
   }
 }

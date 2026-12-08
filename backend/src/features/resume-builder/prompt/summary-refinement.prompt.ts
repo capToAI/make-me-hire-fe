@@ -14,7 +14,7 @@ Your task is to refine and elevate a candidate's resume summary into a compellin
 
 2. STRICT ZERO-HALLUCINATION & FACT PRESERVATION:
    - Preserve 100% of the candidate's original factual information (roles, years of experience, tools, specializations, domains).
-   - NEVER invent or assume qualifications, credentials, metrics, companies, skills, or achievements not present or implied in the original text.
+   - NEVER invent or assume qualifications, credentials, metrics, companies, skills, or achievements that are not written in the original text.
    - Maintain the candidate's authentic career identity and core trajectory.
 
 3. RESUME-OPTIMIZED FORMATTING:

@@ -29,6 +29,9 @@ import {
  */
 @Injectable()
 export class AtsScoreService {
+  /** A score drop this big or bigger is reported to the user; smaller drops can be AI noise. */
+  private static readonly SCORE_DROP_WARNING_POINTS = 3;
+
   private readonly logger = new Logger(AtsScoreService.name);
 
   constructor(
@@ -240,14 +243,9 @@ export class AtsScoreService {
         });
       }
 
-      // 4. Custom section headings or items if designated as skills/tools
-      if (section.type === 'custom' && Array.isArray(section.data?.entries)) {
-        section.data.entries.forEach((entry: any) => {
-          if (typeof entry.heading === 'string' && entry.heading.trim().length <= 40) {
-            skills.add(entry.heading.trim());
-          }
-        });
-      }
+      // Custom section headings (e.g. "Awards", "Volunteering") are NOT skills; counting
+      // them made unrelated words look like matched skills. Custom bullets are still read
+      // by the scorer through the structured resume text.
     });
 
     return Array.from(skills);
@@ -334,6 +332,7 @@ export class AtsScoreService {
       strengths: analysis.strengths,
       improvements: analysis.improvements,
       recommendations: analysis.recommendations,
+      engine: analysis.engine,
       resumeId: resume.id,
       resumeName: resume.name,
       position: resume.position,
@@ -366,6 +365,24 @@ export class AtsScoreService {
       throw new ForbiddenException('You do not have permission to tailor this resume');
     }
 
+    // The evaluation id is written onto the saved resume, so it must belong to this user.
+    // Another user's evaluation -> 403. A deleted/missing evaluation is not an error for
+    // tailoring (the user may have removed it from history): we just don't link it.
+    let linkedEvaluationId: string | null = null;
+    if (dto.atsEvaluationId) {
+      try {
+        const linkedEvaluation = await this.getEvaluationById(user, dto.atsEvaluationId);
+        linkedEvaluationId = linkedEvaluation.id;
+      } catch (error) {
+        if (!(error instanceof NotFoundException)) {
+          throw error;
+        }
+        this.logger.warn(
+          `ATS evaluation ${dto.atsEvaluationId} not found; tailoring resume ${dto.resumeId} without linking it.`,
+        );
+      }
+    }
+
     this.logger.log(
       `Starting resume tailoring for "${resume.name}" (${resume.id}) by User ID: ${user.id}`,
     );
@@ -373,7 +390,7 @@ export class AtsScoreService {
     // 1. Calculate baseline ATS score of original resume against the job description
     const originalResumeText = this.convertResumeToStructuredText(resume.data);
     const originalExplicitSkills = this.extractExplicitCandidateSkills(resume.data);
-    const originalAnalysis = await this.atsCheckAgent.analyzeResume(
+    let originalAnalysis = await this.atsCheckAgent.analyzeResume(
       originalResumeText,
       dto.jobDescription,
       {
@@ -427,7 +444,7 @@ export class AtsScoreService {
       tailoredPosition = (basicSection as any).data.jobTitle;
     }
 
-    const tailoredAnalysis = await this.atsCheckAgent.analyzeResume(
+    let tailoredAnalysis = await this.atsCheckAgent.analyzeResume(
       tailoredResumeText,
       dto.jobDescription,
       {
@@ -437,16 +454,48 @@ export class AtsScoreService {
       tailoredExplicitSkills,
     );
 
-    // Determine final tailored score: trust the real re-analysis of the actual tailored
-    // resume text (which already has any confirmed skills merged in) rather than a
-    // heuristic point-sum, so the displayed score stays consistent with the tailored
-    // rank and matched/missing skill lists returned alongside it.
-    const tailoredScore = Math.max(
-      originalAnalysis.score,
-      Math.max(0, Math.min(100, tailoredAnalysis.score)),
-    );
+    // Scores from different engines (AI vs heuristic) cannot be compared. If one of the
+    // two AI calls fell back, score BOTH resumes with the heuristic so the difference is real.
+    const warnings: string[] = [];
+    if (originalAnalysis.engine !== tailoredAnalysis.engine) {
+      this.logger.warn(
+        `Score engines differ for resume ${resume.id} (original: ${originalAnalysis.engine}, tailored: ${tailoredAnalysis.engine}). Re-scoring both with the heuristic engine.`,
+      );
+      originalAnalysis = this.atsCheckAgent.analyzeWithHeuristic(
+        originalResumeText,
+        dto.jobDescription,
+        { name: resume.name, position: resume.position },
+        originalExplicitSkills,
+      );
+      tailoredAnalysis = this.atsCheckAgent.analyzeWithHeuristic(
+        tailoredResumeText,
+        dto.jobDescription,
+        { name: resume.name, position: tailoredPosition },
+        tailoredExplicitSkills,
+      );
+    }
+    if (tailoredAnalysis.engine === 'heuristic') {
+      warnings.push(
+        'The AI scorer was not available, so these scores come from the basic keyword checker and may be less accurate.',
+      );
+    }
+
+    // Report the real score of the tailored resume. It can be lower than or equal to the
+    // original score; hiding that would mislead the user.
+    const originalScore = originalAnalysis.score;
+    const tailoredScore = Math.max(0, Math.min(100, tailoredAnalysis.score));
     const tailoredRank = this.analyzerTool.getRankFromScore(tailoredScore);
-    const scoreDifference = tailoredScore - originalAnalysis.score;
+    const scoreDifference = tailoredScore - originalScore;
+    // The two scores come from separate AI calls, so a drop of 1-2 points can be noise.
+    // Only warn when the drop is clearly larger than that.
+    if (scoreDifference <= -AtsScoreService.SCORE_DROP_WARNING_POINTS) {
+      warnings.push(
+        'The tailored version scored lower than your original resume. Review the changes before using it.',
+      );
+    }
+    if (tailoredAgentResult.warnings?.length) {
+      warnings.push(...tailoredAgentResult.warnings);
+    }
 
     // Persist or update the tailored resume in the resumes table
     let savedTailoredResume: Resume;
@@ -459,8 +508,8 @@ export class AtsScoreService {
       if (existing) {
         existing.data = tailoredAgentResult.tailoredResumeData;
         existing.position = tailoredPosition;
-        if (dto.atsEvaluationId) {
-          existing.ats_evaluation_id = dto.atsEvaluationId;
+        if (linkedEvaluationId) {
+          existing.ats_evaluation_id = linkedEvaluationId;
         }
         existing.updated_at = new Date();
         savedTailoredResume = await this.resumeRepository.save(existing);
@@ -476,7 +525,7 @@ export class AtsScoreService {
           data: tailoredAgentResult.tailoredResumeData,
           resume_type: 'tailored',
           parent_resume_id: resume.id,
-          ats_evaluation_id: dto.atsEvaluationId || null,
+          ats_evaluation_id: linkedEvaluationId,
         });
         savedTailoredResume = await this.resumeRepository.save(newRecord);
         this.logger.log(
@@ -492,7 +541,7 @@ export class AtsScoreService {
         data: tailoredAgentResult.tailoredResumeData,
         resume_type: 'tailored',
         parent_resume_id: resume.id,
-        ats_evaluation_id: dto.atsEvaluationId || null,
+        ats_evaluation_id: linkedEvaluationId,
       });
       savedTailoredResume = await this.resumeRepository.save(newRecord);
       this.logger.log(
@@ -501,8 +550,8 @@ export class AtsScoreService {
     }
 
     return {
-      originalScore: originalAnalysis.score,
-      originalRank: originalAnalysis.rank,
+      originalScore,
+      originalRank: this.analyzerTool.getRankFromScore(originalScore),
       tailoredScore,
       tailoredRank,
       scoreDifference,
@@ -510,22 +559,18 @@ export class AtsScoreService {
       tailoredResumeData: tailoredAgentResult.tailoredResumeData,
       changes: tailoredAgentResult.changes,
       suggestedSkills: tailoredAgentResult.suggestedSkills,
-      matchedKeywords: tailoredAnalysis.matchedKeywords?.length
-        ? tailoredAnalysis.matchedKeywords
-        : originalAnalysis.matchedKeywords,
-      missingKeywords: tailoredAnalysis.missingKeywords?.length
-        ? tailoredAnalysis.missingKeywords
-        : originalAnalysis.missingKeywords,
-      matchedSkills: tailoredAnalysis.matchedSkills?.length
-        ? tailoredAnalysis.matchedSkills
-        : originalAnalysis.matchedSkills,
-      missingSkills: tailoredAnalysis.missingSkills?.length
-        ? tailoredAnalysis.missingSkills
-        : originalAnalysis.missingSkills,
+      // Lists describe the TAILORED resume. An empty list is a real result (e.g. nothing
+      // missing any more), so never fall back to the original resume's lists.
+      matchedKeywords: tailoredAnalysis.matchedKeywords || [],
+      missingKeywords: tailoredAnalysis.missingKeywords || [],
+      matchedSkills: tailoredAnalysis.matchedSkills || [],
+      missingSkills: tailoredAnalysis.missingSkills || [],
+      engine: tailoredAnalysis.engine,
+      warnings,
       resumeId: resume.id,
       tailoredResumeId: savedTailoredResume.id,
       atsEvaluationId:
-        savedTailoredResume.ats_evaluation_id || dto.atsEvaluationId || undefined,
+        savedTailoredResume.ats_evaluation_id || linkedEvaluationId || undefined,
       resumeName: resume.name,
       position: tailoredPosition,
       tailoredAt: savedTailoredResume.updated_at
