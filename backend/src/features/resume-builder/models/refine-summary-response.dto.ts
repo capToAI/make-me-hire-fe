@@ -1,4 +1,4 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 /**
  * Data transfer object representing the result of summary refinement.
@@ -14,7 +14,13 @@ export class RefineSummaryResponseDto {
   @ApiProperty({
     description: 'The AI-refined summary polished for clarity, conciseness, and ATS impact',
     example:
-      'Results-driven Digital Marketing Executive with 2.5+ years of expertise accelerating brand visibility and revenue through performance marketing, SEO strategy, and multi-channel ad campaigns.',
+      'Digital Marketing Executive with 2.5 years of experience running social media, SEO and Google Ads campaigns.',
   })
   newSummary: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Plain-language note for the user, e.g. the original text was kept because no safe improvement was found',
+  })
+  notice?: string;
 }

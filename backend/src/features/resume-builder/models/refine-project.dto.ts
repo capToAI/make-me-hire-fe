@@ -44,11 +44,15 @@ export class RefineProjectBulletsResponseDto {
   originalBullets: string[];
 
   @ApiProperty({
-    description: 'The AI-refined bullet points elevated with action verbs, metrics, and bold highlights',
+    description:
+      'Refined bullets, same length and order as originalBullets. A bullet with no safe improvement keeps its original text.',
     type: [String],
-    example: [
-      '**Spearheaded** the development of a real-time asset tracking platform across gas distribution networks, integrating interactive map visualization.',
-    ],
+    example: ['Built a real-time asset tracking platform for a gas network with an interactive map.'],
   })
   refinedBullets: string[];
+
+  @ApiPropertyOptional({
+    description: 'Plain-language note for the user, e.g. some bullets kept their original text',
+  })
+  notice?: string;
 }

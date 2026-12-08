@@ -15,6 +15,8 @@ export interface SummaryRefineModalProps {
   isOpen: boolean;
   oldSummary: string;
   newSummary: string;
+  /** Note from the server, e.g. the original text was kept. */
+  notice?: string;
   onUseNewSummary: () => void;
   onKeepOriginal: () => void;
 }
@@ -26,6 +28,7 @@ export function SummaryRefineModal({
   isOpen,
   oldSummary,
   newSummary,
+  notice,
   onUseNewSummary,
   onKeepOriginal,
 }: SummaryRefineModalProps) {
@@ -103,6 +106,15 @@ export function SummaryRefineModal({
             <X className="h-5 w-5" />
           </button>
         </div>
+
+        {notice && (
+          <p
+            role="status"
+            className="border-b border-mh-line bg-mh-warn-tint px-5 py-2.5 text-xs font-medium text-mh-warn-ink"
+          >
+            {notice}
+          </p>
+        )}
 
         {/* Modal Body: Comparison Panels */}
         <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-4">

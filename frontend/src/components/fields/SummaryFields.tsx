@@ -285,6 +285,7 @@ export function SummaryFields({
           isOpen={isReviewOpen}
           oldSummary={reviewData.oldSummary}
           newSummary={reviewData.newSummary}
+          notice={reviewData.notice}
           onUseNewSummary={onApplyRefinedSummary}
           onKeepOriginal={skipRefinement}
         />

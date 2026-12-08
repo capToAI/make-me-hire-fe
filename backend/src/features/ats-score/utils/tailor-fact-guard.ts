@@ -11,6 +11,13 @@ import {
 import { ResumeLine, SerializedResume } from './resume-serializer';
 import { areSkillsEquivalent, isSkillCoveredByCandidate } from './skill-aliases';
 import { containsWholePhrase, normalizeForMatch } from './text-match.util';
+import {
+  extractNumberList,
+  findSpecialTokenList,
+  isTokenKnown,
+} from '../../../shared/ai/fact-check.util';
+
+export { extractNumberList, findSpecialTokenList } from '../../../shared/ai/fact-check.util';
 
 /**
  * Fact guard for tailor edits. The AI proposes a new text for one resume item; code
@@ -73,37 +80,6 @@ const LENGTH_LIMITS: Record<'bullet' | 'summary' | 'title', { maxChars: number; 
   summary: { maxChars: 1000, maxWords: 100, minWords: 10 },
   title: { maxChars: 120, maxWords: 12, minWords: 1 },
 };
-
-/** English number words with their value. "one" is left out: it is mostly a pronoun. */
-const NUMBER_WORD_VALUE: Record<string, string> = {
-  billion: '1000000000',
-  dozen: '12',
-  eight: '8',
-  eighty: '80',
-  eleven: '11',
-  fifty: '50',
-  five: '5',
-  forty: '40',
-  four: '4',
-  hundred: '100',
-  million: '1000000',
-  nine: '9',
-  ninety: '90',
-  seven: '7',
-  seventy: '70',
-  six: '6',
-  sixty: '60',
-  ten: '10',
-  thirty: '30',
-  thousand: '1000',
-  three: '3',
-  twelve: '12',
-  twenty: '20',
-  two: '2',
-};
-
-/** Tokens with symbols that are ordinary writing, not tools or facts. */
-const ALLOWED_SYMBOL_TOKENS = new Set(['and/or', 'e.g', 'etc', 'i.e', 'n/a', 'vs', 'w/']);
 
 /**
  * Checks one proposed edit. Returns the cleaned text when accepted.
@@ -249,57 +225,6 @@ export function cleanEditText(text: string, originalText: string, kind: ResumeLi
     value = value.replace(/\*\*/g, '');
   }
   return value.replace(/\s+/g, ' ').trim();
-}
-
-/**
- * Number values in a text, as canonical strings: digits ("1,200" -> "1200",
- * "2.50" -> "2.5") and English number words ("five" -> "5").
- */
-export function extractNumberList(text: string): string[] {
-  const valueList: string[] = [];
-  for (const match of (text ?? '').matchAll(/\p{Nd}+(?:[.,]\p{Nd}+)*/gu)) {
-    const raw = match[0].replace(/,/g, '');
-    const value = Number(raw);
-    valueList.push(Number.isFinite(value) ? String(value) : raw);
-  }
-  normalizeForMatch(text)
-    .split(' ')
-    .forEach((word) => {
-      if (NUMBER_WORD_VALUE[word]) {
-        valueList.push(NUMBER_WORD_VALUE[word]);
-      }
-    });
-  return valueList;
-}
-
-/**
- * Tokens that look like a tool, product or acronym: they contain a digit or a symbol
- * (C++, Node.js, ISO-9001, P&L) or are ALL CAPS ("AWS", "KPIs"). Plain numbers are
- * left to G2.
- */
-export function findSpecialTokenList(text: string): string[] {
-  return (text ?? '')
-    .replace(/\*\*/g, '')
-    .split(/[\s,;:()[\]{}"“”'‘’!?]+/u)
-    .map((token) => token.replace(/^[-–—.]+|[-–—.]+$/gu, ''))
-    .filter((token) => token.length > 0)
-    .filter((token) => !/^[\p{Sc}]?\d[\d.,]*[%+]?[kKmMbB]?\+?$/u.test(token))
-    .filter((token) => !ALLOWED_SYMBOL_TOKENS.has(token.toLowerCase()))
-    .filter(
-      (token) =>
-        /^[A-Za-z0-9+#./&-]+$/.test(token) &&
-        /[A-Za-z0-9]/.test(token) &&
-        (/\d/.test(token) || /[+#./&]/.test(token) || /^[A-Z]{2,}s?$/.test(token)),
-    );
-}
-
-function isTokenKnown(token: string, knownLowerText: string): boolean {
-  const lower = token.toLowerCase();
-  if (knownLowerText.includes(lower)) {
-    return true;
-  }
-  // Plural of an acronym: "KPIs" is known when "KPI" is.
-  return /^[A-Z]{2,}s$/.test(token) && knownLowerText.includes(lower.slice(0, -1));
 }
 
 /**

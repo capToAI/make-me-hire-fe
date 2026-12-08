@@ -155,6 +155,7 @@ export function ProjectsFields({
     projectName: string;
     oldBullets: string[];
     newBullets: string[];
+    notice?: string;
   } | null>(null);
   const [refineError, setRefineError] = useState<string | null>(null);
 
@@ -220,6 +221,7 @@ export function ProjectsFields({
           projectName: entry.name || "Project",
           oldBullets: res.data.originalBullets,
           newBullets: res.data.refinedBullets,
+          notice: res.data.notice,
         });
       } else {
         setRefineError(res.error || "Failed to refine bullets. Please try again.");
@@ -501,6 +503,7 @@ export function ProjectsFields({
           projectName={refineModalData.projectName}
           oldBullets={refineModalData.oldBullets}
           newBullets={refineModalData.newBullets}
+          notice={refineModalData.notice}
           onUseNewBullets={applyRefinedBullets}
           onKeepOriginal={() => setRefineModalData(null)}
         />

@@ -3,6 +3,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { ResumeBuilderController } from './resume-builder.controller';
 import { ResumeExtractorAgent } from '../agent/resume-extractor.agent';
 import { SummaryRefinerAgent } from '../agent/summary-refiner.agent';
+import { LlmService } from '../../../shared/ai/llm.service';
 import { SectionTypeEnum } from '../models/resume-section.dto';
 import { PdfExtractorService } from '../services/pdf-extractor.service';
 import { PdfGeneratorService } from '../services/pdf-generator.service';
@@ -21,6 +22,7 @@ describe('ResumeBuilderController', () => {
         PdfExtractorService,
         ResumeExtractorAgent,
         SummaryRefinerAgent,
+        LlmService,
         {
           provide: PdfGeneratorService,
           useValue: {

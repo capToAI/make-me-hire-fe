@@ -65,11 +65,12 @@ export class ResumeBuilderService {
     }
 
     this.logger.log(`Refining resume summary (${rawSummary.length} chars)`);
-    const newSummary = await this.summaryRefinerAgent.refineSummary(rawSummary);
+    const result = await this.summaryRefinerAgent.refineSummary(rawSummary);
 
     return {
       oldSummary: rawSummary,
-      newSummary,
+      newSummary: result.text,
+      notice: result.notice ?? undefined,
     };
   }
 
@@ -90,16 +91,18 @@ export class ResumeBuilderService {
       throw new BadRequestException('At least one non-empty bullet point must be provided.');
     }
 
-    this.logger.log(`Refining ${rawBullets.length} project bullets for project "${dto.projectName || 'Untitled'}"`);
-    const refinedBullets = await this.summaryRefinerAgent.refineProjectBullets(
+    this.logger.log(`Refining ${rawBullets.length} project bullets`);
+    const result = await this.summaryRefinerAgent.refineProjectBullets(
       dto.projectName,
       dto.technologies,
       rawBullets,
     );
 
     return {
-      originalBullets: rawBullets,
-      refinedBullets,
+      // Same length and order as refinedBullets, so the review shows them one to one.
+      originalBullets: rawBullets.map((bullet) => bullet.replace(/\s+/g, ' ').trim()),
+      refinedBullets: result.bulletList,
+      notice: result.notice ?? undefined,
     };
   }
 }

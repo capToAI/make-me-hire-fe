@@ -15,6 +15,8 @@ export interface ProjectRefineModalProps {
   projectName?: string;
   oldBullets: string[];
   newBullets: string[];
+  /** Note from the server, e.g. some bullets kept their original text. */
+  notice?: string;
   onUseNewBullets: () => void;
   onKeepOriginal: () => void;
 }
@@ -24,6 +26,7 @@ export function ProjectRefineModal({
   projectName,
   oldBullets,
   newBullets,
+  notice,
   onUseNewBullets,
   onKeepOriginal,
 }: ProjectRefineModalProps) {
@@ -88,6 +91,15 @@ export function ProjectRefineModal({
             <X className="h-5 w-5" />
           </button>
         </div>
+
+        {notice && (
+          <p
+            role="status"
+            className="border-b border-mh-line bg-mh-warn-tint px-5 py-2.5 text-xs font-medium text-mh-warn-ink"
+          >
+            {notice}
+          </p>
+        )}
 
         {/* Modal Body: Comparison Panels */}
         <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-4">
